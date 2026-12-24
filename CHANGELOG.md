@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.0 (2026-12-24)
+
+- Fixed: a `PUT` or `DELETE` could go out twice. `Net::HTTP` repeats them on its own after a dropped
+  connection; the client now turns that off, so a single-attempt mutation is sent once.
+- Fixed: an answer cut half-way through its body passed as a whole one. It is now a
+  `SeatLayer::ConnectionError`, and reads and exact-replay mutations retry it. A success that is
+  not JSON is a `SeatLayer::ConnectionError` too.
+- Faster: the client keeps its connection open between reads, so a second read does not pay for a
+  new TLS handshake. A single-attempt mutation still gets a connection of its own, so a connection
+  the server just closed can never leave a booking in doubt. Safe to share between threads and
+  forked workers.
+- `Retry-After` is honoured on a `503` as well as a `429`: up to 10 and 60 seconds. When the API
+  asks for longer, the error comes back at once instead of blocking your request for that long.
+- The `User-Agent` header carries the version (`seatlayer-ruby/0.11.0`).
+
 ## 0.9.0 (2026-11-11)
 
 - Season seats: `set_aside_season_block` (`POST /v1/seasons/:key/block`), `retrieve_season_block`
