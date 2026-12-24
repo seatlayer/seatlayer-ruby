@@ -116,6 +116,22 @@ module SeatLayer
       @client.post(path(event_key, "/unblock-all"))
     end
 
+    # Pick the best free objects and block them until a set time. Times are epoch
+    # milliseconds. Send the same +block_ref+ with the labels to book these seats
+    # later. Single-attempt.
+    # rubocop:disable-next Metrics/ParameterLists
+    def block_best_available(event_key, qty:, release_at:, block_ref:, category_key: nil,
+                             zone_id: nil, near_labels: nil, prefer_aisle: nil, channel_ids: nil,
+                             ignore_channel_restrictions: nil, reason: nil)
+      @client.post(
+        path(event_key, "/best-available-block"),
+        compact({ "qty" => qty, "releaseAt" => release_at, "blockRef" => block_ref,
+                  "categoryKey" => category_key, "zoneId" => zone_id, "nearLabels" => near_labels,
+                  "preferAisle" => prefer_aisle, "channelIds" => channel_ids,
+                  "ignoreChannelRestrictions" => ignore_channel_restrictions, "reason" => reason })
+      )
+    end
+
     def retrieve_availability(event_key)
       @client.get(path(event_key, "/availability"))
     end
@@ -132,6 +148,40 @@ module SeatLayer
 
     def retrieve_booking(event_key, booking_ref)
       @client.get(path(event_key, "/bookings/#{encode(normalise_booking_ref(booking_ref))}"))
+    end
+
+    # Put booked objects up for resale. Single-attempt.
+    def put_up_for_resale(event_key, objects:, listing_id: nil)
+      @client.put(
+        path(event_key, "/actions/put-up-for-resale"),
+        compact({ "objects" => objects, "listingId" => listing_id })
+      )
+    end
+
+    # Take objects off the resale market. Single-attempt.
+    def remove_from_resale(event_key, objects:)
+      @client.put(path(event_key, "/actions/remove-from-resale"), { "objects" => objects })
+    end
+
+    # List the objects on the resale market now.
+    def list_resale_listings(event_key)
+      @client.get(path(event_key, "/resale-listings"))
+    end
+
+    # Count the resale market, and the seats resold since a time. Times are epoch
+    # milliseconds.
+    def retrieve_resale_summary(event_key, since: nil)
+      @client.get(path(event_key, "/resale-summary"), { "since" => since })
+    end
+
+    # List booking and cancellation activity after a checkpoint, oldest first. Keep
+    # the +checkpoint+ of one answer and send it as +after+ the next time to read only
+    # what is new.
+    def list_booking_changes(event_key, after: nil, limit: nil)
+      @client.get(
+        path(event_key, "/booking-changes"),
+        compact({ "after" => after, "limit" => limit })
+      )
     end
 
     private
@@ -246,11 +296,22 @@ module SeatLayer
       @client.delete("/v1/webhooks/#{encode(webhook_id)}")
     end
 
+    # Replace a webhook's signing secret. The new secret is returned once; the webhook
+    # and its history stay as they are. Single-attempt.
+    def rotate_secret(webhook_id)
+      @client.post("/v1/webhooks/#{encode(webhook_id)}/rotate-secret")
+    end
+
     def list_deliveries(webhook_id, limit: nil, status: nil, before: nil)
       raise ArgumentError, "status must be ok or failed" unless status.nil? || %w[ok failed].include?(status)
 
       query = compact({ "limit" => limit, "status" => status, "before" => before })
       @client.get("/v1/webhooks/#{encode(webhook_id)}/deliveries", query)
+    end
+
+    # Send one stored delivery again, to its own webhook only. Single-attempt.
+    def replay_delivery(webhook_id, delivery_id)
+      @client.post("/v1/webhooks/#{encode(webhook_id)}/deliveries/#{encode(delivery_id)}/retry")
     end
 
     private

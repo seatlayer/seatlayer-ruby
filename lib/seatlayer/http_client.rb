@@ -126,8 +126,8 @@ module SeatLayer
       request("PATCH", path, body: body)
     end
 
-    def delete(path, query = nil)
-      request("DELETE", path, query: query)
+    def delete(path, query = nil, body: nil)
+      request("DELETE", path, query: query, body: body)
     end
 
     private

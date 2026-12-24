@@ -132,6 +132,21 @@ module SeatLayer
     def publish(chart_id)
       @client.post("/v1/charts/#{encode(chart_id)}/publish")
     end
+
+    # Start a job that adds seat-view panoramas to a chart draft from a CSV or JSON
+    # manifest. Sending the same manifest again for the same draft answers the job
+    # that is already there. +format+ is +"csv"+ or +"json"+. Single-attempt.
+    def create_panorama_manifest_job(chart_id, text:, format:, expected_updated_at:)
+      @client.post(
+        "/v1/charts/#{encode(chart_id)}/panorama-manifests",
+        { "text" => text, "format" => format, "expectedUpdatedAt" => expected_updated_at }
+      )
+    end
+
+    # Read a panorama manifest job's state and rows.
+    def retrieve_panorama_manifest_job(chart_id, job_id)
+      @client.get("/v1/charts/#{encode(chart_id)}/panorama-manifests/#{encode(job_id)}")
+    end
   end
 
   # Published SeatLayer catalogue templates.
@@ -260,6 +275,33 @@ module SeatLayer
 
     def archive(event_key)
       @client.post("/v1/events/#{encode(event_key)}/archive")
+    end
+
+    # Restore an archived event. Buyer sales stay paused until you open them again.
+    # Single-attempt.
+    def unarchive(event_key)
+      @client.post("/v1/events/#{encode(event_key)}/unarchive")
+    end
+
+    # End an event: no more sales anywhere, the box office included. Single-attempt.
+    def end(event_key)
+      @client.post("/v1/events/#{encode(event_key)}/end")
+    end
+
+    # Copy an event and its settings, and optionally its blocked seats and channels.
+    # Times are epoch milliseconds. Pass +nil+ for +starts_at+ to leave the copy
+    # without a start. Retried with one Idempotency-Key.
+    def copy(event_key, name: nil, slug: nil, starts_at: UNSET, copy_blocks: nil,
+             copy_channels: nil, idempotency_key: nil)
+      body = compact({ "name" => name, "slug" => slug, "copyBlocks" => copy_blocks,
+                       "copyChannels" => copy_channels })
+      body.merge!(supplied({ "startsAt" => starts_at }))
+      @client.post(
+        "/v1/events/#{encode(event_key)}/duplicate",
+        (body unless body.empty?),
+        idempotency_key: idempotency_key,
+        retry_policy: :header_replay
+      )
     end
 
     def retrieve_hold_ttl(event_key)
