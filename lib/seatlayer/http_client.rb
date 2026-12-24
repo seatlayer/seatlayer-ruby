@@ -109,8 +109,8 @@ module SeatLayer
     end
 
     # Internal path for non-POST mutations backed by exact response replay.
-    def mutation_with_header_replay(method, path, body = nil, idempotency_key: nil)
-      request(method, path, body: body, idempotency_key: idempotency_key,
+    def mutation_with_header_replay(method, path, body = nil, query: nil, idempotency_key: nil)
+      request(method, path, query: query, body: body, idempotency_key: idempotency_key,
                             retry_policy: :header_replay)
     end
 

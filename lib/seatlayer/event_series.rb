@@ -60,12 +60,16 @@ module SeatLayer
     # sent); every price left out keeps each date's own value. Sales "on" never
     # opens a date its season cancelled: that date is a failed item of the job
     # (season_date_cancelled), counted in the job's "failed" but not in
-    # "failedDates", which are the dates that could not be made.
-    def update_event_series(event_key, name: nil, prices: nil, sales: nil, idempotency_key: nil)
+    # "failedDates", which are the dates that could not be made. +sales_open_at+ opens
+    # sales on every upcoming date at that time instead: epoch milliseconds or an ISO
+    # 8601 time with an offset, +nil+ to remove it, and not together with +sales+.
+    # +website+ "on" or "off" shows the series on your SeatLayer website or keeps it off.
+    def update_event_series(event_key, name: nil, prices: nil, sales: nil, idempotency_key: nil,
+                            sales_open_at: UNSET, website: nil)
+      body = compact({ "name" => name, "prices" => prices, "sales" => sales, "website" => website })
+      body.merge!(supplied({ "salesOpenAt" => sales_open_at }))
       @client.mutation_with_header_replay(
-        "PATCH", path(event_key),
-        compact({ "name" => name, "prices" => prices, "sales" => sales }),
-        idempotency_key: idempotency_key
+        "PATCH", path(event_key), body, idempotency_key: idempotency_key
       )
     end
 

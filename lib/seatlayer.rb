@@ -60,9 +60,9 @@ module SeatLayer
       @http.mode
     end
 
-    # Dependency-aware readiness probe.
-    def ready
-      @http.get("/health/ready")
+    # Dependency-aware readiness probe. +deep+ true also checks the services behind it.
+    def ready(deep: false)
+      @http.get("/health/ready", deep ? { "deep" => 1 } : nil)
     end
 
     # Check the secret key and read the organization, mode and scopes it belongs to.

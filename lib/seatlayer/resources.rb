@@ -198,22 +198,32 @@ module SeatLayer
       end
     end
 
+    # Create an event from a chart. +buyer_checkout+ "seatlayer" lets SeatLayer checkout
+    # take the payment, and +booking_mode+ "free" makes bookings nobody pays for; either
+    # makes an event that starts in setup, with sales closed. Without them your server
+    # books the seats, and the event is live at once. +who_can_book+ is for guest lists:
+    # "guests" or "both" (guests first) need one of those two, or the API answers 422
+    # who_can_book_needs_seatlayer_checkout. +sales_close_at+ and +auto_end_at+ are epoch
+    # milliseconds or an ISO 8601 time with an offset.
     # rubocop:disable-next Metrics/ParameterLists
     def create(chart_id:, name: nil, slug: nil, starts_at: UNSET, venue: UNSET,
                external_ref: UNSET, currency: UNSET, idempotency_key: nil,
                description: UNSET, ends_at: UNSET, timezone: UNSET, locale: UNSET,
-               poster_asset_id: UNSET, mode: nil, region: nil)
+               poster_asset_id: UNSET, mode: nil, region: nil, sales_close_at: UNSET,
+               auto_end_at: UNSET, who_can_book: nil, booking_mode: nil, buyer_checkout: nil)
       unless region.nil? || EVENT_HOSTING_REGIONS.include?(region)
         raise ArgumentError, "region must be a supported SeatLayer Event region"
       end
 
       body = compact({ "chartId" => chart_id, "name" => name, "slug" => slug,
-                       "mode" => mode, "region" => region })
+                       "mode" => mode, "region" => region, "whoCanBook" => who_can_book,
+                       "bookingMode" => booking_mode, "buyerCheckout" => buyer_checkout })
       body.merge!(supplied({ "startsAt" => starts_at, "venue" => venue,
                              "externalRef" => external_ref, "currency" => currency,
                              "description" => description, "endsAt" => ends_at,
                              "timezone" => timezone, "locale" => locale,
-                             "posterAssetId" => poster_asset_id }))
+                             "posterAssetId" => poster_asset_id,
+                             "salesCloseAt" => sales_close_at, "autoEndAt" => auto_end_at }))
       @client.post(
         "/v1/events", body, idempotency_key: idempotency_key, retry_policy: :header_replay
       )
@@ -238,6 +248,17 @@ module SeatLayer
       )
     end
 
+    # Change an event. +fields+ is a Hash with the API's own names; only these change,
+    # for example <tt>{ "salesOpenAt" => "2027-01-15T10:00:00+01:00" }</tt>.
+    #
+    # The names are name, description, startsAt, endsAt, doorsAt, timezone, venue,
+    # currency, locale and externalRef; the sale times salesOpenAt, salesCloseAt and
+    # autoEndAt; sectionStates; the limits maxTicketsPerOrder, maxTicketsPerBuyer and
+    # membersOnly; and for guest lists whoCanBook, seatChoice, guestLinks, parties,
+    # teamSeats, guestDates and guestInstructions. +nil+ clears a field that can be empty.
+    # expectedEventRevision refuses the change with 409 event_revision_conflict when
+    # someone else changed the event first. notifyBuyers true emails ticket holders about
+    # a new time or venue.
     def update(event_key, fields)
       @client.patch("/v1/events/#{encode(event_key)}", fields)
     end
@@ -387,10 +408,15 @@ module SeatLayer
     end
 
     # Set the booking fee in minor units; +nil+ clears it and stays an explicit
-    # JSON null. Single-attempt: never retried automatically.
-    def replace_event_booking_fee(event_key, booking_fee_minor:)
+    # JSON null. +booking_fee_rule+ makes the fee depend on the price or the ticket type:
+    # <tt>{ "percentBp" => 500, "lowestMinor" => 150, "highestMinor" => 600, "types" => [...] }</tt>,
+    # every part optional (500 is 5%). +booking_fee_minor+ is then the fixed part. Left
+    # out, a saved rule stays while the number does not change; +nil+ goes back to a fixed
+    # amount. Single-attempt: never retried automatically.
+    def replace_event_booking_fee(event_key, booking_fee_minor:, booking_fee_rule: UNSET)
       @client.put("/v1/events/#{encode(event_key)}/booking-fee",
-                  { "bookingFeeMinor" => booking_fee_minor })
+                  { "bookingFeeMinor" => booking_fee_minor }
+                    .merge(supplied({ "bookingFeeRule" => booking_fee_rule })))
     end
 
     # List the event's discount codes.
@@ -398,28 +424,37 @@ module SeatLayer
       @client.get("/v1/events/#{encode(event_key)}/discount-codes")
     end
 
-    # Create a discount code. +kind+ is "percent" or "amount". Pass +nil+ for
-    # +starts_at+, +ends_at+ or +max_uses+ to send an explicit JSON null.
+    # Create a discount code. +kind+ is "percent" or "amount". +ticket_types+ limits the
+    # code to some ticket types, each <tt>{ "categoryKey" => ..., "tierId" => ... }</tt>;
+    # +min_tickets+ asks for a number of tickets in the order, and +once_per_customer+
+    # lets each buyer use it once. Pass +nil+ for +starts_at+, +ends_at+, +max_uses+,
+    # +ticket_types+ or +min_tickets+ to send an explicit JSON null.
     # Single-attempt: never retried automatically.
     # rubocop:disable-next Metrics/ParameterLists
     def create_event_discount_code(event_key, code:, kind:, percent: nil, amount_minor: nil,
-                                   starts_at: UNSET, ends_at: UNSET, max_uses: UNSET, active: nil)
+                                   starts_at: UNSET, ends_at: UNSET, max_uses: UNSET, active: nil,
+                                   ticket_types: UNSET, min_tickets: UNSET, once_per_customer: nil)
       body = compact({ "code" => code, "kind" => kind, "percent" => percent,
-                       "amountMinor" => amount_minor, "active" => active })
-      body.merge!(supplied({ "startsAt" => starts_at, "endsAt" => ends_at, "maxUses" => max_uses }))
+                       "amountMinor" => amount_minor, "active" => active,
+                       "oncePerCustomer" => once_per_customer })
+      body.merge!(supplied({ "startsAt" => starts_at, "endsAt" => ends_at, "maxUses" => max_uses,
+                             "ticketTypes" => ticket_types, "minTickets" => min_tickets }))
       @client.post("/v1/events/#{encode(event_key)}/discount-codes", body)
     end
 
     # Change a discount code. Only the fields you pass are sent; pass +nil+ for
-    # +starts_at+, +ends_at+ or +max_uses+ to send an explicit JSON null.
-    # Single-attempt: never retried automatically.
+    # +starts_at+, +ends_at+, +max_uses+, +ticket_types+ or +min_tickets+ to send an
+    # explicit JSON null. Single-attempt: never retried automatically.
     # rubocop:disable-next Metrics/ParameterLists
     def update_event_discount_code(event_key, code_id, code: nil, kind: nil, percent: nil,
                                    amount_minor: nil, starts_at: UNSET, ends_at: UNSET,
-                                   max_uses: UNSET, active: nil, state: nil)
+                                   max_uses: UNSET, active: nil, state: nil, ticket_types: UNSET,
+                                   min_tickets: UNSET, once_per_customer: nil)
       body = compact({ "code" => code, "kind" => kind, "percent" => percent,
-                       "amountMinor" => amount_minor, "active" => active, "state" => state })
-      body.merge!(supplied({ "startsAt" => starts_at, "endsAt" => ends_at, "maxUses" => max_uses }))
+                       "amountMinor" => amount_minor, "active" => active, "state" => state,
+                       "oncePerCustomer" => once_per_customer })
+      body.merge!(supplied({ "startsAt" => starts_at, "endsAt" => ends_at, "maxUses" => max_uses,
+                             "ticketTypes" => ticket_types, "minTickets" => min_tickets }))
       @client.patch("/v1/events/#{encode(event_key)}/discount-codes/#{encode(code_id)}", body)
     end
 

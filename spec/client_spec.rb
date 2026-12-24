@@ -791,44 +791,59 @@ RSpec.describe SeatLayer::Client do
 
       client.webhooks.create(url: "https://hooks.example", events: added)
 
-      expect(SeatLayer::Webhooks::EVENT_NAMES.length).to eq(58)
+      expect(SeatLayer::Webhooks::EVENT_NAMES).to include(*added)
       expect(JSON.parse(transport.calls[0].body).fetch("events")).to eq(added)
     end
 
-    it "accepts every public webhook event name, including the 2.11 date and bulk job events" do
+    it "lists every public webhook event name in the API's order" do
       public_names = %w[
         seat.booked seat.released seat.blocked
         hold.expired hold.created hold.extended
         event.created event.soldout object.resale.listed
         object.resale.unlisted object.resale.sold customer.created
-        customer.email_changed order.paid order.refunded
-        order.cancelled season.ticket.transfer_sent season.ticket.transferred
-        season.ticket.transfer_cancelled season.ticket.issued season.ticket.voided
-        season.structure.activated season.structure.closed season.structure.archived
-        season.plan.published season.plan.superseded season.sales.opened
-        season.sales.paused season.sales.ended season.hold.committed
-        season.hold.released season.hold.expired season.booking.confirmed
-        season.booking.cancelled season.booking.emergency_requested season.occurrence.returned
-        season.occurrence.reclaimed season.renewal.offered season.renewal.intent_received
-        season.renewal.renewed season.renewal.declined season.renewal.lapsed
-        season.renewal.released season.operation.partial_terminal season.amendment.applied
-        season.performance.added season.performance.removed season.performance.past
-        season.performance.postponed season.performance.cancelled season.performance.rescheduled
-        season.bulk_action.completed season.block.ready season.block.released
-        season.order.paid season.order.refunded series.created series.dates_added
+        customer.email_changed customer.email_news_removed order.paid
+        order.refunded order.cancelled season.ticket.transfer_sent
+        season.ticket.transferred season.ticket.transfer_cancelled season.ticket.issued
+        season.ticket.voided season.structure.activated season.structure.closed
+        season.structure.archived season.plan.published season.plan.superseded
+        season.sales.opened season.sales.paused season.sales.ended
+        season.hold.committed season.hold.released season.hold.expired
+        season.booking.confirmed season.booking.cancelled season.booking.emergency_requested
+        season.occurrence.returned season.occurrence.reclaimed season.renewal.offered
+        season.renewal.intent_received season.renewal.renewed season.renewal.declined
+        season.renewal.lapsed season.renewal.released season.operation.partial_terminal
+        season.amendment.applied season.performance.added season.performance.removed
+        season.performance.past season.performance.postponed season.performance.cancelled
+        season.performance.rescheduled season.bulk_action.completed season.block.ready
+        season.block.released season.order.paid season.order.refunded
+        series.created series.dates_added guest.added
+        guest.seat_chosen guest.seat_changed guest.released
+        guest.removed ticket.checked_in
       ]
       client, transport = build_client([{ status: 201 }])
 
       client.webhooks.create(url: "https://hooks.example", events: public_names)
 
       expect(SeatLayer::Webhooks::EVENT_NAMES).to eq(public_names)
-      expect(JSON.parse(transport.calls[0].body).fetch("events").length).to eq(58)
+      expect(JSON.parse(transport.calls[0].body).fetch("events")).to eq(public_names)
     end
 
-    it "rejects unknown webhook events before transport" do
+    it "accepts a webhook event and a capability newer than the gem" do
+      client, transport = build_client([{ status: 201 }, { status: 200 }, { status: 201 }])
+
+      client.webhooks.create(url: "https://hooks.example", events: ["event.next_year"])
+      client.webhooks.update("wh_1", events: ["event.next_year"])
+      client.sessions.create_manage_session("ev_1", allowed_origin: "https://app.example",
+                                                    capabilities: ["event:next:year"])
+
+      expect(transport.calls.map { |call| JSON.parse(call.body).values_at("events", "capabilities") })
+        .to eq([[["event.next_year"], nil], [["event.next_year"], nil], [nil, ["event:next:year"]]])
+    end
+
+    it "refuses a webhook with no events before transport" do
       client, = build_client([])
-      expect { client.webhooks.create(url: "https://hooks.example", events: ["booking.created"]) }
-        .to raise_error(ArgumentError, /supported SeatLayer webhook event names/)
+      expect { client.webhooks.create(url: "https://hooks.example", events: []) }
+        .to raise_error(ArgumentError, /at least one SeatLayer webhook event/)
     end
   end
 end

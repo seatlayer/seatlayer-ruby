@@ -7,11 +7,14 @@ module SeatLayer
     # One page of orders. +from+ and +to+ are epoch milliseconds. +holder_ref+ lists
     # one holder's orders: the Season order with that id and renewals offered to that
     # reference. Each order carries "holderRef" and "customerId"; "buyer"/"email" is
-    # nil for a box office sale taken without one.
+    # nil for a box office sale taken without one. +email+ finds a buyer's orders, and
+    # +number+ the one order with that number ("displayRef", as on the ticket).
+    # rubocop:disable-next Metrics/ParameterLists
     def list_orders(event_key: nil, season_key: nil, status: nil, from: nil, to: nil,
-                    cursor: nil, limit: nil, holder_ref: nil)
+                    cursor: nil, limit: nil, holder_ref: nil, email: nil, number: nil)
       @client.get("/v1/orders", compact({ "eventKey" => event_key, "seasonKey" => season_key,
                                           "holderRef" => holder_ref,
+                                          "email" => email, "number" => number,
                                           "status" => status, "from" => from, "to" => to,
                                           "cursor" => cursor, "limit" => limit }))
     end

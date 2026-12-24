@@ -28,30 +28,34 @@ module SeatLayer
     #
     # The picker is the one the buyer widget uses, so a phone order and a web
     # order get the same answer for the same inventory. A +qty+ above the server
-    # cap is clamped, not rejected.
+    # cap is clamped, not rejected. +near_labels+ picks seats close to these ones, and
+    # +prefer_aisle+ starts from the aisle.
     def hold_best_available(event_key, qty:, category_key: nil, zone_id: nil,
                             ttl_ms: nil, channel_ids: nil, ignore_channel_restrictions: nil,
-                            reason: nil, idempotency_key: nil)
+                            reason: nil, idempotency_key: nil, near_labels: nil, prefer_aisle: nil)
       body = compact({ "qty" => qty, "categoryKey" => category_key,
                        "zoneId" => zone_id, "ttlMs" => ttl_ms,
                        "channelIds" => channel_ids,
                        "ignoreChannelRestrictions" => ignore_channel_restrictions,
-                       "reason" => reason })
+                       "reason" => reason, "nearLabels" => near_labels,
+                       "preferAisle" => prefer_aisle })
       @client.post(path(event_key, "/best-available"), body, idempotency_key: idempotency_key)
     end
 
     # Pick and book in one call — the box-office shape.
     #
     # Prefer this over hold-then-book when payment is already taken: a failure
-    # between two calls would strand inventory until the TTL expired.
+    # between two calls would strand inventory until the TTL expired. +near_labels+ picks
+    # seats close to these ones, and +prefer_aisle+ starts from the aisle.
     def book_best_available(event_key, qty:, booking_ref:, category_key: nil,
                             zone_id: nil, channel_ids: nil, ignore_channel_restrictions: nil,
-                            reason: nil, idempotency_key: nil)
+                            reason: nil, idempotency_key: nil, near_labels: nil, prefer_aisle: nil)
       body = compact({ "qty" => qty, "bookingRef" => normalise_booking_ref(booking_ref),
                        "categoryKey" => category_key, "zoneId" => zone_id,
                        "channelIds" => channel_ids,
                        "ignoreChannelRestrictions" => ignore_channel_restrictions,
-                       "reason" => reason })
+                       "reason" => reason, "nearLabels" => near_labels,
+                       "preferAisle" => prefer_aisle })
       @client.post(path(event_key, "/best-available-book"), body, idempotency_key: idempotency_key)
     end
     # rubocop:enable Metrics/ParameterLists
@@ -80,13 +84,16 @@ module SeatLayer
       @client.post(path(event_key, "/release"), { "labels" => labels, "holdId" => hold_id })
     end
 
+    # Book held seats, or seats by label. +block_ref+ books seats you set aside with
+    # +block_best_available+: send it with +labels+ and without +hold_id+.
+    # rubocop:disable-next Metrics/ParameterLists
     def book(event_key, hold_id: nil, labels: nil, booking_ref: nil, channel_ids: nil,
-             ignore_channel_restrictions: nil, reason: nil, idempotency_key: nil)
+             ignore_channel_restrictions: nil, reason: nil, idempotency_key: nil, block_ref: nil)
       body = compact({ "holdId" => hold_id, "labels" => labels,
                        "bookingRef" => normalise_booking_ref(booking_ref),
                        "channelIds" => channel_ids,
                        "ignoreChannelRestrictions" => ignore_channel_restrictions,
-                       "reason" => reason })
+                       "reason" => reason, "blockRef" => block_ref })
       @client.post(path(event_key, "/book"), body, idempotency_key: idempotency_key)
     end
 
@@ -102,10 +109,11 @@ module SeatLayer
                    { "labels" => labels, "bookingRef" => normalise_booking_ref(booking_ref) })
     end
 
-    # Hold inventory back from sale (house seats, production holds).
-    def block(event_key, labels:, release_at: nil)
+    # Hold inventory back from sale (house seats, production holds). +reason+ is kept in
+    # the event's log, up to 280 characters.
+    def block(event_key, labels:, release_at: nil, reason: nil)
       @client.post(path(event_key, "/block"),
-                   compact({ "labels" => labels, "releaseAt" => release_at }))
+                   compact({ "labels" => labels, "releaseAt" => release_at, "reason" => reason }))
     end
 
     def unblock(event_key, labels:)
@@ -140,10 +148,14 @@ module SeatLayer
       @client.post(path(event_key, "/availability"), fields)
     end
 
-    # One page of inventory booking lifecycles, newest first.
-    def list_bookings(event_key, query: nil, state: nil, limit: nil, cursor: nil)
+    # One page of inventory booking lifecycles, newest first. +channel+ is a sales
+    # channel's id, or "public" for seats sold with no channel. +from+ and +to+ bound the
+    # booking time, in epoch milliseconds.
+    def list_bookings(event_key, query: nil, state: nil, limit: nil, cursor: nil, channel: nil,
+                      from: nil, to: nil)
       @client.get(path(event_key, "/bookings"),
-                  compact({ "q" => query, "state" => state, "limit" => limit, "cursor" => cursor }))
+                  compact({ "q" => query, "state" => state, "limit" => limit, "cursor" => cursor,
+                            "channel" => channel, "from" => from, "to" => to }))
     end
 
     def retrieve_booking(event_key, booking_ref)
@@ -203,25 +215,25 @@ module SeatLayer
   # The governing rule: the SDK mints tokens, widgets consume them. Your secret
   # key never reaches a browser.
   class Sessions < Resource
+    # The capabilities a manage session can have, in the order the API lists them.
     CAPABILITIES = [
-      "event:view", "event:block", "event:cancel", "event:reports",
-      "event:channels:view", "event:channels:manage", "event:orders:read",
-      "event:refund", "event:tickets:send", "event:door:view",
+      "event:view", "event:block", "event:categories:manage", "event:tables:manage",
+      "event:cancel", "event:reports", "event:channels:view", "event:channels:manage",
+      "event:orders:read", "event:refund", "event:tickets:send", "event:door:view",
       "event:door:checkin", "event:boxoffice"
     ].freeze
 
     # Mint a manage-session token for the control room.
     #
     # The raw API defaults an omitted list to view-only (+event:view+). This SDK
-    # still requires an explicit set so browser authority is visible at each call.
+    # still requires an explicit set so browser authority is visible at each call. The
+    # API decides which names exist, so one newer than this gem works too.
     def create_manage_session(event_key, allowed_origin:, capabilities:, expires_in_seconds: nil,
                               workspace_id: nil)
       if capabilities.nil? || capabilities.empty?
         raise ArgumentError,
               'capabilities is required: pass the smallest set the page needs, e.g. ["event:view"].'
       end
-      unknown = capabilities - CAPABILITIES
-      raise ArgumentError, "unsupported manage capabilities: #{unknown.join(", ")}" unless unknown.empty?
 
       body = compact({ "allowedOrigin" => allowed_origin, "capabilities" => capabilities,
                        "expiresInSeconds" => expires_in_seconds,
@@ -234,17 +246,19 @@ module SeatLayer
     end
 
     # Mint a designer token so an organiser can edit a chart inside your own UI.
-    # Requires a chart id that already exists — create or copy one first.
+    # Requires a chart id that already exists — create or copy one first. +locale+ sets
+    # the Designer's language, for example "de".
     # Explicit keywords keep each security and feature-policy boundary visible.
     # rubocop:disable-next Metrics/ParameterLists
     def create_designer_session(workspace_id:, chart_id:, allowed_origin:,
                                 authority: nil, can_publish: nil, mode: nil,
-                                safe_mode_options: nil, features: nil, expires_in_seconds: nil)
+                                safe_mode_options: nil, features: nil, expires_in_seconds: nil,
+                                locale: nil)
       body = compact({ "workspaceId" => workspace_id, "chartId" => chart_id,
                        "allowedOrigin" => allowed_origin, "authority" => authority,
                        "canPublish" => can_publish, "mode" => mode,
                        "safeModeOptions" => safe_mode_options, "features" => features,
-                       "expiresInSeconds" => expires_in_seconds })
+                       "expiresInSeconds" => expires_in_seconds, "locale" => locale })
       @client.post("/v1/designer/sessions", body)
     end
 
@@ -255,45 +269,59 @@ module SeatLayer
 
   # Manage webhook subscriptions. To VERIFY a delivery, see SeatLayer::Webhook.
   class Webhooks < Resource
-    # All 58 public event names, in the order the API lists them.
+    # The event names the API sends, in the order it lists them.
     EVENT_NAMES = [
       "seat.booked", "seat.released", "seat.blocked", "hold.expired", "hold.created",
       "hold.extended", "event.created", "event.soldout", "object.resale.listed",
       "object.resale.unlisted", "object.resale.sold", "customer.created", "customer.email_changed",
-      "order.paid", "order.refunded", "order.cancelled", "season.ticket.transfer_sent",
-      "season.ticket.transferred", "season.ticket.transfer_cancelled", "season.ticket.issued",
-      "season.ticket.voided", "season.structure.activated", "season.structure.closed",
-      "season.structure.archived", "season.plan.published", "season.plan.superseded",
-      "season.sales.opened", "season.sales.paused", "season.sales.ended", "season.hold.committed",
-      "season.hold.released", "season.hold.expired", "season.booking.confirmed",
-      "season.booking.cancelled", "season.booking.emergency_requested",
-      "season.occurrence.returned", "season.occurrence.reclaimed", "season.renewal.offered",
-      "season.renewal.intent_received", "season.renewal.renewed", "season.renewal.declined",
-      "season.renewal.lapsed", "season.renewal.released", "season.operation.partial_terminal",
-      "season.amendment.applied", "season.performance.added", "season.performance.removed",
-      "season.performance.past", "season.performance.postponed", "season.performance.cancelled",
+      "customer.email_news_removed", "order.paid", "order.refunded", "order.cancelled",
+      "season.ticket.transfer_sent", "season.ticket.transferred",
+      "season.ticket.transfer_cancelled", "season.ticket.issued", "season.ticket.voided",
+      "season.structure.activated", "season.structure.closed", "season.structure.archived",
+      "season.plan.published", "season.plan.superseded", "season.sales.opened",
+      "season.sales.paused", "season.sales.ended", "season.hold.committed", "season.hold.released",
+      "season.hold.expired", "season.booking.confirmed", "season.booking.cancelled",
+      "season.booking.emergency_requested", "season.occurrence.returned",
+      "season.occurrence.reclaimed", "season.renewal.offered", "season.renewal.intent_received",
+      "season.renewal.renewed", "season.renewal.declined", "season.renewal.lapsed",
+      "season.renewal.released", "season.operation.partial_terminal", "season.amendment.applied",
+      "season.performance.added", "season.performance.removed", "season.performance.past",
+      "season.performance.postponed", "season.performance.cancelled",
       "season.performance.rescheduled", "season.bulk_action.completed", "season.block.ready",
       "season.block.released", "season.order.paid", "season.order.refunded", "series.created",
-      "series.dates_added"
+      "series.dates_added", "guest.added", "guest.seat_chosen", "guest.seat_changed",
+      "guest.released", "guest.removed", "ticket.checked_in"
     ].freeze
 
     def list
       @client.get("/v1/webhooks")
     end
 
+    # Subscribe a URL to events; the answer has the signing secret, once. The API decides
+    # which event names exist, so a name newer than this gem works too.
     def create(url:, events:)
-      validate_events!(events)
+      require_events!(events)
       @client.post("/v1/webhooks", { "url" => url, "events" => events })
     end
 
     def update(webhook_id, url: nil, events: nil, disabled: nil)
-      validate_events!(events) unless events.nil?
+      require_events!(events) unless events.nil?
       fields = compact({ "url" => url, "events" => events, "disabled" => disabled })
       @client.patch("/v1/webhooks/#{encode(webhook_id)}", fields)
     end
 
     def delete(webhook_id)
       @client.delete("/v1/webhooks/#{encode(webhook_id)}")
+    end
+
+    # Send a test delivery and read what your address answered. A webhook that waits for
+    # its first test, or that SeatLayer paused after too many failures, turns on when the
+    # test works. Single-attempt.
+    #
+    # This is +verifyWebhook+ in the API reference. It is not +verify+ here, because
+    # SeatLayer::Webhook.verify checks a delivery's signature.
+    def send_test(webhook_id)
+      @client.post("/v1/webhooks/#{encode(webhook_id)}/verify")
     end
 
     # Replace a webhook's signing secret. The new secret is returned once; the webhook
@@ -316,11 +344,10 @@ module SeatLayer
 
     private
 
-    def validate_events!(events)
-      unknown = Array(events) - EVENT_NAMES
-      return if !Array(events).empty? && unknown.empty?
+    def require_events!(events)
+      return unless Array(events).empty?
 
-      raise ArgumentError, "events must contain only supported SeatLayer webhook event names"
+      raise ArgumentError, "events must name at least one SeatLayer webhook event"
     end
   end
 
