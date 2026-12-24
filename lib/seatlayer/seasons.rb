@@ -41,10 +41,12 @@ module SeatLayer
                                            "limit" => limit, "cursor" => cursor }))
     end
 
-    # Read-only compatibility preflight.
-    def validate_season(event_keys: nil, source_performance_group_keys: nil)
+    # Read-only compatibility preflight. Without +workspace_id+ it checks in the dates'
+    # own workspace.
+    def validate_season(event_keys: nil, source_performance_group_keys: nil, workspace_id: nil)
       @client.post("/v1/seasons/validate",
-                   selection(event_keys, source_performance_group_keys))
+                   selection(event_keys, source_performance_group_keys)
+                     .merge(compact({ "workspaceId" => workspace_id })))
     end
 
     # Create a draft Season. +single_tickets+ true makes each date also sell its own
@@ -53,12 +55,15 @@ module SeatLayer
     # "per_hold", and anything else is refused with 422 invalid_inventory_mode. Every
     # Season answer carries "inventoryMode": how the season's seats are decided, "block"
     # once season seats are turned on for it (inventoryMode "block" on create or update)
-    # or it sells from its block, else "per_hold".
+    # or it sells from its block, else "per_hold". Without +workspace_id+ the Season is
+    # made in its dates' own workspace.
     def create_season(name:, event_keys: nil, source_performance_group_keys: nil,
-                      edition: UNSET, idempotency_key: nil, single_tickets: nil, inventory_mode: nil)
+                      edition: UNSET, idempotency_key: nil, single_tickets: nil, inventory_mode: nil,
+                      workspace_id: nil)
       body = selection(event_keys, source_performance_group_keys).merge("name" => name)
       body.merge!(supplied({ "edition" => edition }))
-      body.merge!(compact({ "singleTickets" => single_tickets, "inventoryMode" => inventory_mode }))
+      body.merge!(compact({ "singleTickets" => single_tickets, "inventoryMode" => inventory_mode,
+                            "workspaceId" => workspace_id }))
       @client.post("/v1/seasons", body, idempotency_key: idempotency_key,
                                         retry_policy: :header_replay)
     end
@@ -79,6 +84,8 @@ module SeatLayer
     # and carries "jobRefused" when its season_singles job could not start: the change
     # still stands, and sending +single_tickets+ true again opens any date still not open.
     # A retry with the same +expected_revision+ and +idempotency_key+ is not applied twice.
+    # +single_tickets_at+ turns them on by itself at an ISO 8601 time with an offset; +nil+
+    # cancels it.
     # +inventory_mode+ "block" turns season seats on for this Season; "per_hold" turns them
     # off again, refused with 409 season_block_exists once seats are set aside. It does not
     # change the Season's "revision". Refused with 409 season_block_packages (more than one
@@ -87,13 +94,14 @@ module SeatLayer
     def update_season( # rubocop:disable Metrics/ParameterLists
       season_key, expected_revision:, name: nil, edition: UNSET, checkout_mode: nil,
       transfer_cutoff_hours: UNSET, return_cutoff_hours: UNSET, audience: nil, idempotency_key: nil,
-      single_tickets: nil, inventory_mode: nil
+      single_tickets: nil, inventory_mode: nil, single_tickets_at: UNSET
     )
       body = compact({ "expectedRevision" => expected_revision, "name" => name,
                        "checkoutMode" => checkout_mode, "audience" => audience,
                        "singleTickets" => single_tickets, "inventoryMode" => inventory_mode })
       body.merge!(supplied({ "edition" => edition, "transferCutoffHours" => transfer_cutoff_hours,
-                             "returnCutoffHours" => return_cutoff_hours }))
+                             "returnCutoffHours" => return_cutoff_hours,
+                             "singleTicketsAt" => single_tickets_at }))
       @client.mutation_with_header_replay(
         "PATCH", path(season_key), body, idempotency_key: idempotency_key
       )
@@ -170,12 +178,19 @@ module SeatLayer
     end
 
     # Reveal one show-once browser bearer. This call is deliberately single-attempt.
+    # +plan_activation_id+ picks the package when more than one is published, and
+    # +purpose+ "rehearsal" tries the sale before it opens. +buyer_email+ and +buyer_name+
+    # prefill SeatLayer checkout.
+    # rubocop:disable-next Metrics/ParameterLists
     def create_season_buyer_access_session(season_key, allowed_origin:, include_public:,
                                            expires_in_seconds: nil, max_quantity: UNSET,
-                                           buyer_ref: UNSET)
+                                           buyer_ref: UNSET, plan_activation_id: nil, purpose: nil,
+                                           buyer_email: UNSET, buyer_name: UNSET)
       body = compact({ "allowedOrigin" => allowed_origin, "includePublic" => include_public,
-                       "expiresInSeconds" => expires_in_seconds })
-      body.merge!(supplied({ "maxQuantity" => max_quantity, "buyerRef" => buyer_ref }))
+                       "expiresInSeconds" => expires_in_seconds,
+                       "planActivationId" => plan_activation_id, "purpose" => purpose })
+      body.merge!(supplied({ "maxQuantity" => max_quantity, "buyerRef" => buyer_ref,
+                             "buyerEmail" => buyer_email, "buyerName" => buyer_name }))
       @client.post(path(season_key, "/buyer-access-sessions"), body)
     end
 
@@ -280,8 +295,10 @@ module SeatLayer
       @client.post(path(season_key, "/renewal-offers/#{encode(offer_id)}/release"), {})
     end
 
-    def list_season_occurrences(season_key)
-      @client.get(path(season_key, "/occurrences"))
+    # List a package's dates; name +plan_activation_id+ when several are published.
+    def list_season_occurrences(season_key, plan_activation_id: nil)
+      @client.get(path(season_key, "/occurrences"),
+                  compact({ "planActivationId" => plan_activation_id }))
     end
 
     # Amend one date. +kind+ is "reschedule", "replace", "cancel_exception",
@@ -294,13 +311,19 @@ module SeatLayer
     # can't be moved ("reschedule"), postponed or replaced: 409 performance_cancelled.
     # On a season-seats season, a "cancel" first takes the date off every season seat:
     # while that finishes the answer is a 202 (check with +Seasons.date_leave_pending?+);
-    # send the same request again to read the amendment.
+    # send the same request again to read the amendment. +notify_customers+ true emails
+    # everyone with a ticket for the date about a "cancel", a "postpone" or a new time; it
+    # is off by default, except for the new time of a date whose "postpone" was emailed.
+    # rubocop:disable-next Metrics/ParameterLists
     def create_season_amendment(season_key, event_key:, kind:, starts_at: nil, name: nil,
-                                refund: nil, reason: nil, idempotency_key: nil)
+                                refund: nil, reason: nil, idempotency_key: nil,
+                                plan_activation_id: nil, event_keys: nil, notify_customers: nil)
       @client.post(path(season_key, "/amendments"),
                    compact({ "eventKey" => event_key, "kind" => kind,
                              "startsAt" => starts_at, "name" => name,
-                             "refund" => refund, "reason" => reason }),
+                             "refund" => refund, "reason" => reason,
+                             "planActivationId" => plan_activation_id, "eventKeys" => event_keys,
+                             "notifyCustomers" => notify_customers }),
                    idempotency_key: idempotency_key, retry_policy: :header_replay)
     end
 
@@ -325,8 +348,10 @@ module SeatLayer
                   compact({ "bookingRef" => booking_ref, "holderRef" => holder_ref }))
     end
 
-    def list_season_outbox(season_key)
-      @client.get(path(season_key, "/outbox"))
+    # List the newest 100 Season events. +state+ "undelivered" lists every one not
+    # delivered yet, 50 a page; read the next page with the answer's "nextCursor".
+    def list_season_outbox(season_key, state: nil, cursor: nil)
+      @client.get(path(season_key, "/outbox"), compact({ "state" => state, "cursor" => cursor }))
     end
 
     def replay_season_outbox(season_key, occurrence_id)
@@ -344,12 +369,15 @@ module SeatLayer
     # Dry-run or commit renewal rights derived from a previous Season's holders.
     # A commit of more than 100 holders answers 202 {"job"}: a holder_import job
     # brings them across, and its +summary+ has the same counts once it completes.
-    # Retried with one Idempotency-Key, which answers the same job.
+    # Retried with one Idempotency-Key, which answers the same job. +package_map+ says
+    # which new package each old one renews into, by plan activation id, when the Season
+    # sells more than one.
     def create_season_holder_import_from_season(season_key, source_season_id:,
                                                 successor_plan_activation_id:, dry_run: UNSET,
-                                                idempotency_key: nil)
-      body = { "sourceSeasonId" => source_season_id,
-               "successorPlanActivationId" => successor_plan_activation_id }
+                                                idempotency_key: nil, package_map: nil)
+      body = compact({ "sourceSeasonId" => source_season_id,
+                       "successorPlanActivationId" => successor_plan_activation_id,
+                       "packageMap" => package_map })
       body.merge!(supplied({ "dryRun" => dry_run }))
       @client.post(path(season_key, "/imports/from-season"), body,
                    idempotency_key: idempotency_key, retry_policy: :header_replay)
@@ -361,16 +389,20 @@ module SeatLayer
     end
 
     # Create performances inside a draft Season from a repeat rule. Pass +nil+
-    # for +venue+ or +duration_minutes+ to send an explicit JSON null.
+    # for +venue+ or +duration_minutes+ to send an explicit JSON null. With
+    # +attach_to_plan_keys+ on a published Season, +notify_customers+ true emails each
+    # holder who gets a ticket for the new dates.
     # rubocop:disable-next Metrics/ParameterLists
     def create_season_performances(season_key, title_pattern:, timezone:, repeat:,
                                    first_starts_at: nil, count: nil, dates: nil, venue: UNSET,
                                    duration_minutes: UNSET, region: nil,
-                                   attach_to_plan_keys: nil, idempotency_key: nil)
+                                   attach_to_plan_keys: nil, idempotency_key: nil,
+                                   notify_customers: nil)
       body = compact({ "titlePattern" => title_pattern, "firstStartsAt" => first_starts_at,
                        "timezone" => timezone, "repeat" => repeat, "count" => count,
                        "dates" => dates, "region" => region,
-                       "attachToPlanKeys" => attach_to_plan_keys })
+                       "attachToPlanKeys" => attach_to_plan_keys,
+                       "notifyCustomers" => notify_customers })
       body.merge!(supplied({ "venue" => venue, "durationMinutes" => duration_minutes }))
       @client.post(path(season_key, "/performances"), body,
                    idempotency_key: idempotency_key, retry_policy: :header_replay)
@@ -442,18 +474,22 @@ module SeatLayer
       @client.get(path(season_key, "/prices"))
     end
 
-    # Add one performance to a package.
-    def attach_season_plan_performance(season_key, plan_key, event_key:, idempotency_key: nil)
+    # Add one performance to a package. +notify_customers+ true emails each holder who
+    # gets a ticket for the date.
+    def attach_season_plan_performance(season_key, plan_key, event_key:, idempotency_key: nil,
+                                       notify_customers: nil)
       @client.post(path(season_key, "/plans/#{encode(plan_key)}/performances"),
-                   { "eventKey" => event_key },
+                   compact({ "eventKey" => event_key, "notifyCustomers" => notify_customers }),
                    idempotency_key: idempotency_key, retry_policy: :header_replay)
     end
 
-    # Remove one performance from a package.
-    def delete_season_plan_performance(season_key, plan_key, event_key, idempotency_key: nil)
+    # Remove one performance from a package. +notify_customers+ true emails each holder
+    # whose ticket for the date stops working.
+    def delete_season_plan_performance(season_key, plan_key, event_key, idempotency_key: nil,
+                                       notify_customers: nil)
       @client.mutation_with_header_replay(
         "DELETE", path(season_key, "/plans/#{encode(plan_key)}/performances/#{encode(event_key)}"),
-        idempotency_key: idempotency_key
+        query: { "notifyCustomers" => notify_customers }, idempotency_key: idempotency_key
       )
     end
 

@@ -101,7 +101,7 @@ module SeatLayer
   # The request never got an answer: DNS, TLS, socket, or timeout.
   class ConnectionError < Error; end
 
-  # The webhook delivery did not come from SeatLayer. Respond 400; do not
+  # The webhook delivery did not come from SeatLayer. Respond 401; do not
   # process it.
   class WebhookVerificationError < Error; end
 end

@@ -16,10 +16,20 @@ module SeatLayer
       @client.post(path(event_key), body, idempotency_key: idempotency_key)
     end
 
+    # Change a channel's name, access, prices or closing time. +price_overrides+ replaces
+    # the channel's own prices, each <tt>{ "categoryKey" => ..., "tierId" => ..., "price" => ... }</tt>,
+    # and needs +expected_pricing_version+, the "pricingVersion" you last read.
+    # +sales_end_at+ is epoch milliseconds or an ISO 8601 time with an offset; +nil+
+    # removes it.
+    # rubocop:disable-next Metrics/ParameterLists
     def update_channel(event_key, channel_id, name: nil, access_intent: nil,
-                       acknowledge_live_access: nil, reason: nil)
+                       acknowledge_live_access: nil, reason: nil, price_overrides: nil,
+                       expected_pricing_version: nil, sales_end_at: UNSET)
       body = compact({ "name" => name, "accessIntent" => access_intent,
-                       "acknowledgeLiveAccess" => acknowledge_live_access, "reason" => reason })
+                       "acknowledgeLiveAccess" => acknowledge_live_access, "reason" => reason,
+                       "priceOverrides" => price_overrides,
+                       "expectedPricingVersion" => expected_pricing_version })
+      body.merge!(supplied({ "salesEndAt" => sales_end_at }))
       @client.patch(path(event_key, "/#{encode(channel_id)}"), body)
     end
 

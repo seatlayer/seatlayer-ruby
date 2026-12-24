@@ -15,16 +15,37 @@ module SeatLayer
 
     # Create a draft from two to eight compatible assigned-seat events. The
     # server validates compatibility and exactly replays a request with the
-    # same idempotency key.
-    def create(name:, event_keys:, external_ref: UNSET, idempotency_key: nil)
-      body = { "name" => name, "eventKeys" => event_keys }
-      body.merge!(supplied({ "externalRef" => external_ref }))
+    # same idempotency key. +inclusion_mode+ "flexible_dates" lets a buyer choose some of
+    # the dates; the default, "fixed", sells the whole run. +selection_mode+ is
+    # "same_seat" on every date or "per_performance". +audience+ is "private", "unlisted"
+    # or "public". +checkout_mode+ "seatlayer" lets SeatLayer checkout sell it.
+    def create(name:, event_keys:, external_ref: UNSET, idempotency_key: nil, inclusion_mode: nil,
+               selection_mode: nil, audience: nil, checkout_mode: UNSET)
+      body = compact({ "name" => name, "eventKeys" => event_keys,
+                       "inclusionMode" => inclusion_mode, "selectionMode" => selection_mode,
+                       "audience" => audience })
+      body.merge!(supplied({ "externalRef" => external_ref, "checkoutMode" => checkout_mode }))
       @client.post("/v1/performance-groups", body, idempotency_key: idempotency_key,
                                                    retry_policy: :header_replay)
     end
 
     def retrieve(performance_group_key)
       @client.get(path(performance_group_key))
+    end
+
+    # Update a performance group's name and sales settings. The expected revision
+    # stops two writers overwriting each other. +selection_mode+ is +"same_seat"+ or
+    # +"per_performance"+. +audience+ is +"private"+, +"unlisted"+ or +"public"+.
+    # +sales_state+ is +"closed"+, +"open"+ or +"paused"+. +checkout_mode+ is
+    # +"seatlayer"+ or +"integrator"+. Pass +nil+ for +external_ref+ or
+    # +checkout_mode+ to clear it. Single-attempt.
+    def update(performance_group_key, expected_revision:, name: nil, external_ref: UNSET,
+               selection_mode: nil, audience: nil, sales_state: nil, checkout_mode: UNSET)
+      body = compact({ "expectedRevision" => expected_revision, "name" => name,
+                       "selectionMode" => selection_mode, "audience" => audience,
+                       "salesState" => sales_state })
+      body.merge!(supplied({ "externalRef" => external_ref, "checkoutMode" => checkout_mode }))
+      @client.patch(path(performance_group_key), body)
     end
 
     # Only a draft can be deleted. Activated runs retain their audit identity.

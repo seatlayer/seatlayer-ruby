@@ -4,6 +4,7 @@ require "json"
 require "net/http"
 require "securerandom"
 require "uri"
+require_relative "connection_pool"
 
 module SeatLayer
   # The transport: auth, idempotency, retry, and error mapping.
@@ -16,6 +17,13 @@ module SeatLayer
     DEFAULT_BASE_URL = "https://api.seatlayer.io"
     DEFAULT_MAX_RETRIES = 3
     DEFAULT_TIMEOUT = 30.0
+
+    # The longest Retry-After the client sleeps through on its own, in seconds. A
+    # rate-limit window rolls over within a minute. A longer wait goes back to the
+    # caller as the error, which carries the number, instead of blocking a request
+    # handler for it.
+    MAX_RATE_LIMIT_WAIT = 60.0
+    MAX_UNAVAILABLE_WAIT = 10.0
 
     # The API's own charset for Idempotency-Key.
     IDEMPOTENCY_KEY_PATTERN = /\A[A-Za-z0-9._:-]{1,128}\z/
@@ -43,6 +51,7 @@ module SeatLayer
       @max_retries = max_retries
       @timeout = timeout
       @transport = transport
+      @connections = ConnectionPool.new(URI.parse(@base_url), timeout)
       @mode = if secret_key.start_with?("sk_test_") then "test"
               elsif secret_key.start_with?("sk_live_") then "live"
               else "unknown"
@@ -100,8 +109,8 @@ module SeatLayer
     end
 
     # Internal path for non-POST mutations backed by exact response replay.
-    def mutation_with_header_replay(method, path, body = nil, idempotency_key: nil)
-      request(method, path, body: body, idempotency_key: idempotency_key,
+    def mutation_with_header_replay(method, path, body = nil, query: nil, idempotency_key: nil)
+      request(method, path, query: query, body: body, idempotency_key: idempotency_key,
                             retry_policy: :header_replay)
     end
 
@@ -117,8 +126,8 @@ module SeatLayer
       request("PATCH", path, body: body)
     end
 
-    def delete(path, query = nil)
-      request("DELETE", path, query: query)
+    def delete(path, query = nil, body: nil)
+      request("DELETE", path, query: query, body: body)
     end
 
     private
@@ -135,7 +144,7 @@ module SeatLayer
       {
         "Authorization" => "Bearer #{@secret_key}",
         "Accept" => "application/json",
-        "User-Agent" => "seatlayer-ruby"
+        "User-Agent" => "seatlayer-ruby/#{VERSION}"
       }
     end
 
@@ -159,29 +168,31 @@ module SeatLayer
 
       @max_retries.times do |attempt|
         begin
-          response = send_request(method, url, headers, payload)
+          response = send_request(method, url, headers, payload, reuse: retry_allowed)
+          status = response[:status]
+          return parse_success(status, response[:body], text) if status >= 200 && status < 300
         rescue ConnectionError => e
           raise e unless retry_allowed && attempt < @max_retries - 1
 
           last_error = e
-          sleep(backoff(attempt, nil))
+          sleep(jitter(attempt))
           next
         end
-
-        status = response[:status]
-        return parse_success(status, response[:body], text) if status >= 200 && status < 300
 
         error_body = decode_error_body(response[:body])
         retry_after = parse_retry_after(response[:headers], error_body)
 
         if retry_allowed && retryable?(status) && attempt < @max_retries - 1
-          sleep(backoff(attempt, status == 429 ? retry_after : nil))
-          next
+          delay = retry_delay(status, attempt, retry_after)
+          if delay
+            sleep(delay)
+            next
+          end
         end
 
         raise APIError.from_response(
           status: status, body: error_body,
-          request_id: response[:headers]["x-request-id"], retry_after: retry_after
+          request_id: response[:headers]["x-request-id"], retry_after: retry_after || 1.0
         )
       end
 
@@ -202,26 +213,17 @@ module SeatLayer
       return {} if status == 204 || body.nil? || body.empty?
 
       JSON.parse(body)
+    rescue JSON::ParserError
+      raise ConnectionError, "The API answered #{status} with a body that is not JSON."
     end
 
-    def send_request(method, url, headers, payload)
+    def send_request(method, url, headers, payload, reuse:)
       return @transport.call(method, url, headers, payload) if @transport
 
-      uri = URI.parse(url)
-      request_class = Net::HTTP.const_get(method.capitalize)
-      http_request = request_class.new(uri)
+      http_request = Net::HTTP.const_get(method.capitalize).new(URI.parse(url))
       headers.each { |name, value| http_request[name] = value }
       http_request.body = payload if payload
-
-      response = Net::HTTP.start(uri.hostname, uri.port,
-                                 use_ssl: uri.scheme == "https",
-                                 open_timeout: @timeout, read_timeout: @timeout) do |http|
-        http.request(http_request)
-      end
-
-      normalised = {}
-      response.each_header { |name, value| normalised[name.downcase] = value }
-      { status: response.code.to_i, body: response.body, headers: normalised }
+      @connections.request(http_request, reuse: reuse)
     rescue StandardError => e
       raise ConnectionError, "Request to #{method} #{url} failed: #{e.message}"
     end
@@ -235,13 +237,20 @@ module SeatLayer
 
     # Exponential with full jitter, so a fleet of workers limited at the same
     # moment does not retry in lockstep and re-limit itself.
-    def backoff(attempt, retry_after)
-      return retry_after if retry_after
-
-      ceiling = [8.0, 0.25 * (2**attempt)].min
-      rand * ceiling
+    def jitter(attempt)
+      rand * [8.0, 0.25 * (2**attempt)].min
     end
 
+    # How long to wait before the next attempt, or nil when the server asked for
+    # more than the client waits: an earlier attempt could not succeed.
+    def retry_delay(status, attempt, retry_after)
+      return status == 429 ? 1.0 : jitter(attempt) if retry_after.nil?
+
+      longest = status == 429 ? MAX_RATE_LIMIT_WAIT : MAX_UNAVAILABLE_WAIT
+      retry_after if retry_after <= longest
+    end
+
+    # Seconds the server asked for, or nil when it did not say.
     def parse_retry_after(headers, body)
       header = headers["retry-after"]
       if header
@@ -250,7 +259,7 @@ module SeatLayer
       end
       # Fall back to the JSON field for routes that predate the headers.
       field = body["retryAfterSeconds"]
-      field.is_a?(Numeric) ? field.to_f : 1.0
+      field.to_f if field.is_a?(Numeric) && field >= 0
     end
   end
 end

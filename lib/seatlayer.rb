@@ -11,6 +11,10 @@ require_relative "seatlayer/seasons"
 require_relative "seatlayer/holders"
 require_relative "seatlayer/orders"
 require_relative "seatlayer/event_series"
+require_relative "seatlayer/event_prices"
+require_relative "seatlayer/event_groups"
+require_relative "seatlayer/customers"
+require_relative "seatlayer/guests"
 require_relative "seatlayer/webhook"
 
 # Official Ruby server SDK for the SeatLayer reserved-seating API.
@@ -25,7 +29,8 @@ module SeatLayer
   # The SeatLayer client.
   class Client
     attr_reader :charts, :events, :inventory, :channels, :performance_groups, :sessions,
-                :seasons, :webhooks, :workspaces, :templates, :holders, :orders, :event_series
+                :seasons, :webhooks, :workspaces, :templates, :holders, :orders, :event_series,
+                :customers, :guests
 
     def initialize(secret_key, base_url: HTTPClient::DEFAULT_BASE_URL,
                    max_retries: HTTPClient::DEFAULT_MAX_RETRIES,
@@ -42,6 +47,8 @@ module SeatLayer
       @holders = Holders.new(@http)
       @orders = Orders.new(@http)
       @event_series = EventSeries.new(@http)
+      @customers = Customers.new(@http)
+      @guests = Guests.new(@http)
       @sessions = Sessions.new(@http)
       @templates = Templates.new(@http)
       @webhooks = Webhooks.new(@http)
@@ -53,9 +60,14 @@ module SeatLayer
       @http.mode
     end
 
-    # Dependency-aware readiness probe.
-    def ready
-      @http.get("/health/ready")
+    # Dependency-aware readiness probe. +deep+ true also checks the services behind it.
+    def ready(deep: false)
+      @http.get("/health/ready", deep ? { "deep" => 1 } : nil)
+    end
+
+    # Check the secret key and read the organization, mode and scopes it belongs to.
+    def retrieve_me
+      @http.get("/v1/me")
     end
 
     # Escape hatch for surface this SDK does not wrap yet. Reads retain retries;
