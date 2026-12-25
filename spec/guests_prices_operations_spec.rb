@@ -237,6 +237,7 @@ RSpec.describe "Operations on guests, prices, resale and groups" do
           zone_id: "zone-1",
           near_labels: ["A-1"],
           prefer_aisle: true,
+          accessibility: ["step-free"],
           channel_ids: ["ch_1"],
           ignore_channel_restrictions: true,
           reason: "Reseat"
@@ -251,6 +252,7 @@ RSpec.describe "Operations on guests, prices, resale and groups" do
         "zoneId" => "zone-1",
         "nearLabels" => ["A-1"],
         "preferAisle" => true,
+        "accessibility" => ["step-free"],
         "channelIds" => ["ch_1"],
         "ignoreChannelRestrictions" => true,
         "reason" => "Reseat"

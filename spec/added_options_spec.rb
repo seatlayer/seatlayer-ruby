@@ -94,11 +94,12 @@ RSpec.describe "Options added to existing calls" do
           qty: 2,
           near_labels: ["A-1"],
           prefer_aisle: true,
+          accessibility: ["wheelchair"],
           idempotency_key: "hold-1"
         )
       },
       "POST /v1/events/ev_1/best-available",
-      { "qty" => 2, "nearLabels" => ["A-1"], "preferAisle" => true },
+      { "qty" => 2, "nearLabels" => ["A-1"], "preferAisle" => true, "accessibility" => ["wheelchair"] },
       "hold-1"
     ],
     book_best_available: [
@@ -109,11 +110,13 @@ RSpec.describe "Options added to existing calls" do
           booking_ref: "order-1",
           near_labels: ["A-1"],
           prefer_aisle: true,
+          accessibility: ["wheelchair"],
           idempotency_key: "book-1"
         )
       },
       "POST /v1/events/ev_1/best-available-book",
-      { "qty" => 2, "bookingRef" => "order-1", "nearLabels" => ["A-1"], "preferAisle" => true },
+      { "qty" => 2, "bookingRef" => "order-1", "nearLabels" => ["A-1"], "preferAisle" => true,
+        "accessibility" => ["wheelchair"] },
       "book-1"
     ],
     book: [
