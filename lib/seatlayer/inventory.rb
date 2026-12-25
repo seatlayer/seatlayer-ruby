@@ -29,16 +29,18 @@ module SeatLayer
     # The picker is the one the buyer widget uses, so a phone order and a web
     # order get the same answer for the same inventory. A +qty+ above the server
     # cap is clamped, not rejected. +near_labels+ picks seats close to these ones, and
-    # +prefer_aisle+ starts from the aisle.
+    # +prefer_aisle+ starts from the aisle. +accessibility+ picks only seats with at
+    # least one of these needs, such as <tt>["wheelchair"]</tt>.
     def hold_best_available(event_key, qty:, category_key: nil, zone_id: nil,
                             ttl_ms: nil, channel_ids: nil, ignore_channel_restrictions: nil,
-                            reason: nil, idempotency_key: nil, near_labels: nil, prefer_aisle: nil)
+                            reason: nil, idempotency_key: nil, near_labels: nil, prefer_aisle: nil,
+                            accessibility: nil)
       body = compact({ "qty" => qty, "categoryKey" => category_key,
                        "zoneId" => zone_id, "ttlMs" => ttl_ms,
                        "channelIds" => channel_ids,
                        "ignoreChannelRestrictions" => ignore_channel_restrictions,
                        "reason" => reason, "nearLabels" => near_labels,
-                       "preferAisle" => prefer_aisle })
+                       "preferAisle" => prefer_aisle, "accessibility" => accessibility })
       @client.post(path(event_key, "/best-available"), body, idempotency_key: idempotency_key)
     end
 
@@ -46,16 +48,18 @@ module SeatLayer
     #
     # Prefer this over hold-then-book when payment is already taken: a failure
     # between two calls would strand inventory until the TTL expired. +near_labels+ picks
-    # seats close to these ones, and +prefer_aisle+ starts from the aisle.
+    # seats close to these ones, and +prefer_aisle+ starts from the aisle. +accessibility+
+    # picks only seats with at least one of these needs, such as <tt>["wheelchair"]</tt>.
     def book_best_available(event_key, qty:, booking_ref:, category_key: nil,
                             zone_id: nil, channel_ids: nil, ignore_channel_restrictions: nil,
-                            reason: nil, idempotency_key: nil, near_labels: nil, prefer_aisle: nil)
+                            reason: nil, idempotency_key: nil, near_labels: nil, prefer_aisle: nil,
+                            accessibility: nil)
       body = compact({ "qty" => qty, "bookingRef" => normalise_booking_ref(booking_ref),
                        "categoryKey" => category_key, "zoneId" => zone_id,
                        "channelIds" => channel_ids,
                        "ignoreChannelRestrictions" => ignore_channel_restrictions,
                        "reason" => reason, "nearLabels" => near_labels,
-                       "preferAisle" => prefer_aisle })
+                       "preferAisle" => prefer_aisle, "accessibility" => accessibility })
       @client.post(path(event_key, "/best-available-book"), body, idempotency_key: idempotency_key)
     end
     # rubocop:enable Metrics/ParameterLists
@@ -126,17 +130,19 @@ module SeatLayer
 
     # Pick the best free objects and block them until a set time. Times are epoch
     # milliseconds. Send the same +block_ref+ with the labels to book these seats
-    # later. Single-attempt.
+    # later. +accessibility+ picks only seats with at least one of these needs.
+    # Single-attempt.
     # rubocop:disable-next Metrics/ParameterLists
     def block_best_available(event_key, qty:, release_at:, block_ref:, category_key: nil,
                              zone_id: nil, near_labels: nil, prefer_aisle: nil, channel_ids: nil,
-                             ignore_channel_restrictions: nil, reason: nil)
+                             ignore_channel_restrictions: nil, reason: nil, accessibility: nil)
       @client.post(
         path(event_key, "/best-available-block"),
         compact({ "qty" => qty, "releaseAt" => release_at, "blockRef" => block_ref,
                   "categoryKey" => category_key, "zoneId" => zone_id, "nearLabels" => near_labels,
                   "preferAisle" => prefer_aisle, "channelIds" => channel_ids,
-                  "ignoreChannelRestrictions" => ignore_channel_restrictions, "reason" => reason })
+                  "ignoreChannelRestrictions" => ignore_channel_restrictions, "reason" => reason,
+                  "accessibility" => accessibility })
       )
     end
 
