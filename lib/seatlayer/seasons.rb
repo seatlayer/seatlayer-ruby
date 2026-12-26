@@ -206,21 +206,27 @@ module SeatLayer
       @client.get(path(season_key, "/holds/#{encode(operation_id)}"))
     end
 
+    # Book a held season seat after your payment. +book_action_id+ names the
+    # booking, so the SDK sends it again after a lost answer: it is made once.
     def book_season_hold(season_key, operation_id, book_action_id:, booking_ref:)
-      @client.post(path(season_key, "/holds/#{encode(operation_id)}/book"),
-                   { "bookActionId" => book_action_id, "bookingRef" => booking_ref })
+      result, = @client.post_safe_to_repeat(path(season_key, "/holds/#{encode(operation_id)}/book"),
+                                            { "bookActionId" => book_action_id, "bookingRef" => booking_ref })
+      result
     end
 
     def retrieve_season_booking(season_key, action_id)
       @client.get(path(season_key, "/bookings/#{encode(action_id)}"))
     end
 
+    # Cancel a season booking. +cancel_action_id+ names the cancel, so the SDK
+    # sends it again after a lost answer.
     def cancel_season_booking(season_key, action_id, cancel_action_id:, booking_ref:,
                               plan_activation_id:, right_disposition:)
-      @client.post(path(season_key, "/bookings/#{encode(action_id)}/cancel"),
-                   { "cancelActionId" => cancel_action_id, "bookingRef" => booking_ref,
-                     "planActivationId" => plan_activation_id,
-                     "rightDisposition" => right_disposition })
+      result, = @client.post_safe_to_repeat(path(season_key, "/bookings/#{encode(action_id)}/cancel"),
+                                            { "cancelActionId" => cancel_action_id, "bookingRef" => booking_ref,
+                                              "planActivationId" => plan_activation_id,
+                                              "rightDisposition" => right_disposition })
+      result
     end
 
     def validate_season_buyer_rehearsal(season_key)
@@ -276,11 +282,15 @@ module SeatLayer
       @client.get(path(season_key, "/renewal-offers/#{encode(offer_id)}/inspect"))
     end
 
+    # Renew after your own payment. +commit_action_id+ names the renewal, so the
+    # SDK sends it again after a lost answer: it is made once.
     def commit_season_renewal_offer(season_key, offer_id, commit_action_id:, order_ref:,
                                     booking_ref:, plan_activation_id:)
-      @client.post(path(season_key, "/renewal-offers/#{encode(offer_id)}/commit"),
-                   { "commitActionId" => commit_action_id, "orderRef" => order_ref,
-                     "bookingRef" => booking_ref, "planActivationId" => plan_activation_id })
+      result, = @client.post_safe_to_repeat(path(season_key, "/renewal-offers/#{encode(offer_id)}/commit"),
+                                            { "commitActionId" => commit_action_id, "orderRef" => order_ref,
+                                              "bookingRef" => booking_ref,
+                                              "planActivationId" => plan_activation_id })
+      result
     end
 
     # Decline a renewal offer and release its seats at once. +reason+ (1 to 200

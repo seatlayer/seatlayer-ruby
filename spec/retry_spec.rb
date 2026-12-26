@@ -213,4 +213,33 @@ RSpec.describe SeatLayer::Retry do
     # Without a lost try the answer is passed on as it is.
     expect(client.inventory.book("ev_1", labels: ["A-1"], booking_ref: "order-1")["booked"]).to eq([])
   end
+
+  {
+    "season booking" => lambda { |client|
+      client.seasons.book_season_hold("sea_1", "sop_1", book_action_id: "book-1", booking_ref: "order-1")
+    },
+    "season cancel" => lambda { |client|
+      client.seasons.cancel_season_booking(
+        "sea_1", "book-1", cancel_action_id: "cancel-1", booking_ref: "order-1",
+                           plan_activation_id: "pa_1", right_disposition: "release"
+      )
+    },
+    "renewal" => lambda { |client|
+      client.seasons.commit_season_renewal_offer(
+        "sea_1", "sro_1", commit_action_id: "commit-1", order_ref: "order-1",
+                          booking_ref: "order-1", plan_activation_id: "pa_1"
+      )
+    },
+    "run booking" => lambda { |client|
+      client.performance_groups.book_hold("pg_1", "pgh_1", book_action_id: "book-1", booking_ref: "order-1")
+    }
+  }.each do |name, call|
+    it "sends a #{name} again under its action id" do
+      client, sent = client_with(lost, { status: 503, body: '{"error":"temporarily_unavailable"}' }, done)
+      call.call(client)
+
+      expect(sent.length).to eq(3)
+      expect(sent.uniq.length).to eq(1)
+    end
+  end
 end
