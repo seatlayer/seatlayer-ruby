@@ -410,7 +410,9 @@ RSpec.describe "Options added to existing calls" do
 
       expect(transport.calls.size).to eq(1)
       sent = transport.calls.first
-      expect(request_summary(sent).take(2)).to eq([request, body])
+      # A hold carries a key made for that call.
+      body = body.merge("idempotencyKey" => a_kind_of(String)) if name == :hold_best_available
+      expect(request_summary(sent).take(2)).to match([request, body])
       expect(sent.headers["Idempotency-Key"]).to eq(key) unless key.nil?
     end
   end

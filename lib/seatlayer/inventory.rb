@@ -13,6 +13,11 @@ module SeatLayer
   class Inventory < Resource
     # Explicit keywords keep allocation authority visible at every sale call.
     # rubocop:disable Metrics/ParameterLists
+
+    # Hold objects by label for a short time.
+    #
+    # Safe when an answer gets lost: the SDK sends the same hold again and gets the one it
+    # already made. A call with +replace_hold_id+ is sent once.
     def hold(event_key, labels: nil, selections: nil, ttl_ms: nil,
              replace_hold_id: nil, channel_ids: nil, ignore_channel_restrictions: nil,
              reason: nil, idempotency_key: nil)
@@ -21,7 +26,10 @@ module SeatLayer
                        "channelIds" => channel_ids,
                        "ignoreChannelRestrictions" => ignore_channel_restrictions,
                        "reason" => reason })
-      @client.post(path(event_key, "/hold"), body, idempotency_key: idempotency_key)
+      path = path(event_key, "/hold")
+      return @client.post(path, body, idempotency_key: idempotency_key) if replace_hold_id
+
+      send_hold(path, body, idempotency_key)
     end
 
     # Ask us to pick the best free objects and hold them.
@@ -30,7 +38,8 @@ module SeatLayer
     # order get the same answer for the same inventory. A +qty+ above the server
     # cap is clamped, not rejected. +near_labels+ picks seats close to these ones, and
     # +prefer_aisle+ starts from the aisle. +accessibility+ picks only seats with at
-    # least one of these needs, such as <tt>["wheelchair"]</tt>.
+    # least one of these needs, such as <tt>["wheelchair"]</tt>. Safe when an answer gets
+    # lost, like #hold.
     def hold_best_available(event_key, qty:, category_key: nil, zone_id: nil,
                             ttl_ms: nil, channel_ids: nil, ignore_channel_restrictions: nil,
                             reason: nil, idempotency_key: nil, near_labels: nil, prefer_aisle: nil,
@@ -41,7 +50,7 @@ module SeatLayer
                        "ignoreChannelRestrictions" => ignore_channel_restrictions,
                        "reason" => reason, "nearLabels" => near_labels,
                        "preferAisle" => prefer_aisle, "accessibility" => accessibility })
-      @client.post(path(event_key, "/best-available"), body, idempotency_key: idempotency_key)
+      send_hold(path(event_key, "/best-available"), body, idempotency_key)
     end
 
     # Pick and book in one call — the box-office shape.
@@ -84,12 +93,17 @@ module SeatLayer
       @client.get(path(event_key, "/holds/#{encode(hold_id)}"))
     end
 
+    # Free a hold early. Sent again when an answer gets lost: +released+ is then empty if
+    # the first try had already freed the labels.
     def release(event_key, labels:, hold_id:)
-      @client.post(path(event_key, "/release"), { "labels" => labels, "holdId" => hold_id })
+      result, = @client.post_safe_to_repeat(path(event_key, "/release"),
+                                            { "labels" => labels, "holdId" => hold_id })
+      result
     end
 
     # Book held seats, or seats by label. +block_ref+ books seats you set aside with
-    # +block_best_available+: send it with +labels+ and without +hold_id+.
+    # +block_best_available+: send it with +labels+ and without +hold_id+. A booking whose
+    # answer gets lost is sent again: one +booking_ref+ books each seat once.
     # rubocop:disable-next Metrics/ParameterLists
     def book(event_key, hold_id: nil, labels: nil, booking_ref: nil, channel_ids: nil,
              ignore_channel_restrictions: nil, reason: nil, idempotency_key: nil, block_ref: nil)
@@ -98,13 +112,13 @@ module SeatLayer
                        "channelIds" => channel_ids,
                        "ignoreChannelRestrictions" => ignore_channel_restrictions,
                        "reason" => reason, "blockRef" => block_ref })
-      @client.post(path(event_key, "/book"), body, idempotency_key: idempotency_key)
+      send_booking(path(event_key, "/book"), body, idempotency_key)
     end
 
     def box_office_book(event_key, labels:, booking_ref:, idempotency_key: nil)
-      @client.post(path(event_key, "/box-book"),
+      send_booking(path(event_key, "/box-book"),
                    { "labels" => labels, "bookingRef" => normalise_booking_ref(booking_ref) },
-                   idempotency_key: idempotency_key)
+                   idempotency_key)
     end
 
     # Reverse a booking. Requires a key with cancel authority.
@@ -204,6 +218,24 @@ module SeatLayer
 
     private
 
+    # A hold carries a key of its own in the body, made for this call: the API answers a
+    # second try with the hold the first one made. The caller's key stays the header it
+    # always was, which the API reads for standing places only.
+    def send_hold(path, body, idempotency_key)
+      body = body.merge("idempotencyKey" => SecureRandom.uuid)
+      result, = @client.post_safe_to_repeat(path, body, idempotency_key: idempotency_key)
+      result
+    end
+
+    # A booking is made once per +booking_ref+, however often it arrives. When a try before
+    # this answer already made it, "booked" still names its objects.
+    def send_booking(path, body, idempotency_key)
+      result, repeated = @client.post_safe_to_repeat(path, body, idempotency_key: idempotency_key)
+      return result unless repeated && result["alreadyBooked"]
+
+      result.merge("booked" => result["booked"].to_a + result["alreadyBooked"])
+    end
+
     def path(event_key, suffix)
       "/v1/events/#{encode(event_key)}#{suffix}"
     end
@@ -252,15 +284,19 @@ module SeatLayer
     end
 
     # Mint a designer token so an organiser can edit a chart inside your own UI.
-    # Requires a chart id that already exists — create or copy one first. +locale+ sets
-    # the Designer's language, for example "de".
+    # Name the workspace and the chart by SeatLayer's ids, or by your own with
+    # +workspace: { "externalRef" => ..., "name" => ... }+ and +chart:+: the first call
+    # with a new id makes them. +locale+ sets the Designer's language, for example "de".
+    # +person: { "externalRef" => ... }+ says who the session is for, by your own id, never
+    # a name or an email address. Copilot shows only with it.
     # Explicit keywords keep each security and feature-policy boundary visible.
     # rubocop:disable-next Metrics/ParameterLists
-    def create_designer_session(workspace_id:, chart_id:, allowed_origin:,
-                                authority: nil, can_publish: nil, mode: nil,
-                                safe_mode_options: nil, features: nil, expires_in_seconds: nil,
-                                locale: nil)
-      body = compact({ "workspaceId" => workspace_id, "chartId" => chart_id,
+    def create_designer_session(allowed_origin:, workspace_id: nil, chart_id: nil,
+                                workspace: nil, chart: nil, person: nil, authority: nil,
+                                can_publish: nil, mode: nil, safe_mode_options: nil,
+                                features: nil, expires_in_seconds: nil, locale: nil)
+      body = compact({ "workspaceId" => workspace_id, "workspace" => workspace,
+                       "chartId" => chart_id, "chart" => chart, "person" => person,
                        "allowedOrigin" => allowed_origin, "authority" => authority,
                        "canPublish" => can_publish, "mode" => mode,
                        "safeModeOptions" => safe_mode_options, "features" => features,

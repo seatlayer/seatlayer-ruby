@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 RSpec.describe SeatLayer::Seasons do
-  it "maps all 90 Season operations and their exact replay classes" do
-    client, transport = build_client(Array.new(90) { { status: 200 } })
+  it "maps all 94 Season operations and their exact replay classes" do
+    client, transport = build_client(Array.new(94) { { status: 200 } })
     seasons = client.seasons
     key = "sea/a"
 
@@ -130,6 +130,11 @@ RSpec.describe SeatLayer::Seasons do
     seasons.retrieve_season_block(key)
     seasons.release_season_block(key, expected_revision: 7, scope: { "all" => true },
                                       event_keys: ["ev/3"], at: "2026-12-01T10:00:00Z", reason: "Unsold")
+    seasons.list_season_standing_areas(key)
+    seasons.replace_season_standing_areas(key, areas: [{ "areaId" => "north", "maxPlaces" => 250 }],
+                                               idempotency_key: "areas-1")
+    seasons.list_season_tables(key)
+    seasons.replace_season_tables(key, category_keys: ["club_tables"], idempotency_key: "tables-1")
 
     expected = [
       "GET /v1/seasons?workspaceId=ws+1&structureState=draft&limit=20&cursor=c%2F1",
@@ -191,7 +196,9 @@ RSpec.describe SeatLayer::Seasons do
       "POST /v1/seasons/sea%2Fa/renewal-offers/offer%2F1/checkout",
       "POST /v1/seasons/sea%2Fa/renewal-offers/release-lapsed",
       "POST /v1/seasons/sea%2Fa/block", "GET /v1/seasons/sea%2Fa/block",
-      "POST /v1/seasons/sea%2Fa/block/release"
+      "POST /v1/seasons/sea%2Fa/block/release",
+      "GET /v1/seasons/sea%2Fa/standing-areas", "PUT /v1/seasons/sea%2Fa/standing-areas",
+      "GET /v1/seasons/sea%2Fa/tables", "PUT /v1/seasons/sea%2Fa/tables"
     ]
     actual = transport.calls.map do |call|
       "#{call.http_method} #{call.url.delete_prefix("https://api.seatlayer.io")}"
@@ -226,12 +233,14 @@ RSpec.describe SeatLayer::Seasons do
         { "expectedRevision" => 7, "keepForSingleTickets" => { "labels" => ["A-6"] } },
         nil,
         { "expectedRevision" => 7, "scope" => { "all" => true }, "eventKeys" => ["ev/3"],
-          "at" => "2026-12-01T10:00:00Z", "reason" => "Unsold" }
+          "at" => "2026-12-01T10:00:00Z", "reason" => "Unsold" },
+        nil, { "areas" => [{ "areaId" => "north", "maxPlaces" => 250 }] },
+        nil, { "categoryKeys" => ["club_tables"] }
       ]
     )
 
     replay_indexes = [2, 4, 5, 10, 18, 27, 29, 38, 48, 50, 51, 52, 53, 54, 55, 56, 58, 60, 61, 62,
-                      66, 67, 68, 80, 85, 86, 87, 89]
+                      66, 67, 68, 80, 85, 86, 87, 89, 91, 93]
     transport.calls.each_with_index do |call, index|
       if replay_indexes.include?(index)
         expect(call.headers).to have_key("Idempotency-Key")
@@ -243,6 +252,8 @@ RSpec.describe SeatLayer::Seasons do
     expect(transport.calls[85].headers["Idempotency-Key"]).to eq("renew-1")
     expect(transport.calls[86].headers["Idempotency-Key"]).to eq("release-lapsed-1")
     expect(transport.calls[87].headers["Idempotency-Key"]).to eq("block-1")
+    expect(transport.calls[91].headers["Idempotency-Key"]).to eq("areas-1")
+    expect(transport.calls[93].headers["Idempotency-Key"]).to eq("tables-1")
   end
 
   it "hands the season seats answers back: the 202s, a job of a new kind, and the 409 codes" do
@@ -287,8 +298,8 @@ RSpec.describe SeatLayer::Seasons do
   it "sends the decline reason, and retries a renewal checkout with one key but not the intent" do
     responses = [
       { status: 200 }, { status: 200 },
-      { status: 429, headers: { "Retry-After" => "0" } }, { status: 201, body: '{"orderId":"ord_1"}' },
-      { status: 429, headers: { "Retry-After" => "0" } }
+      { status: 503, body: '{"error":"unavailable"}' }, { status: 201, body: '{"orderId":"ord_1"}' },
+      { status: 503, body: '{"error":"unavailable"}' }
     ]
     client, transport = build_client(responses)
     seasons = client.seasons
@@ -298,7 +309,7 @@ RSpec.describe SeatLayer::Seasons do
     started = seasons.create_season_renewal_checkout("sea_1", "offer_1",
                                                      return_url: "https://tickets.example/r")
     expect { seasons.create_season_renewal_intent("sea_1", "offer_1") }
-      .to raise_error(SeatLayer::RateLimitError)
+      .to raise_error(SeatLayer::APIError, /unavailable/)
 
     expect(started).to eq({ "orderId" => "ord_1" })
     checkout = ["POST /v1/seasons/sea_1/renewal-offers/offer_1/checkout",

@@ -20,6 +20,10 @@ module SeatLayer
     attr_reader :body
     # @return [String, nil] correlation id from X-Request-ID. Quote it in support requests.
     attr_reader :request_id
+    # @return [String, nil] the Idempotency-Key the call was sent with, when the API
+    #   replays it. Send the same call with this key to finish it later: it never happens
+    #   twice.
+    attr_accessor :idempotency_key
 
     def initialize(status:, code:, body:, request_id:, message: nil)
       @status = status
@@ -99,7 +103,21 @@ module SeatLayer
   end
 
   # The request never got an answer: DNS, TLS, socket, or timeout.
-  class ConnectionError < Error; end
+  class ConnectionError < Error
+    # @return [String, nil] the Idempotency-Key the call was sent with, when the API
+    #   replays it. The change may have been made. Send the same call with this key to
+    #   find out: it never happens twice.
+    attr_accessor :idempotency_key
+
+    # Whether the request certainly never reached the API, because no connection could be
+    # opened. An unknown failure is not that.
+    def never_sent?
+      case cause
+      when ConnectionPool::NeverConnected, Errno::ECONNREFUSED, SocketError then true
+      else false
+      end
+    end
+  end
 
   # The webhook delivery did not come from SeatLayer. Respond 401; do not
   # process it.

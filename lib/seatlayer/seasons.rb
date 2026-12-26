@@ -6,7 +6,7 @@ module SeatLayer
   # Browser selection belongs in the distinct SeasonPicker. Give it only the
   # show-once scoped token returned by +create_season_buyer_access_session+.
   #
-  # One thin method per public Season operation (90 of them), so the class is
+  # One thin method per public Season operation (94 of them), so the class is
   # long by design rather than doing too much.
   # rubocop:disable-next Metrics/ClassLength
   class Seasons < Resource
@@ -206,21 +206,28 @@ module SeatLayer
       @client.get(path(season_key, "/holds/#{encode(operation_id)}"))
     end
 
+    # Book a held season seat after your payment. +book_action_id+ names the
+    # booking, so the SDK sends it again after a lost answer: it is made once.
     def book_season_hold(season_key, operation_id, book_action_id:, booking_ref:)
-      @client.post(path(season_key, "/holds/#{encode(operation_id)}/book"),
-                   { "bookActionId" => book_action_id, "bookingRef" => booking_ref })
+      result, = @client.post_safe_to_repeat(path(season_key, "/holds/#{encode(operation_id)}/book"),
+                                            { "bookActionId" => book_action_id, "bookingRef" => booking_ref })
+      result
     end
 
     def retrieve_season_booking(season_key, action_id)
       @client.get(path(season_key, "/bookings/#{encode(action_id)}"))
     end
 
+    # Cancel a season booking. +cancel_action_id+ names the cancel, so the SDK
+    # sends it again after a lost answer.
     def cancel_season_booking(season_key, action_id, cancel_action_id:, booking_ref:,
                               plan_activation_id:, right_disposition:)
-      @client.post(path(season_key, "/bookings/#{encode(action_id)}/cancel"),
-                   { "cancelActionId" => cancel_action_id, "bookingRef" => booking_ref,
-                     "planActivationId" => plan_activation_id,
-                     "rightDisposition" => right_disposition })
+      result, = @client.post_safe_to_repeat(
+        path(season_key, "/bookings/#{encode(action_id)}/cancel"),
+        { "cancelActionId" => cancel_action_id, "bookingRef" => booking_ref,
+          "planActivationId" => plan_activation_id, "rightDisposition" => right_disposition }
+      )
+      result
     end
 
     def validate_season_buyer_rehearsal(season_key)
@@ -276,11 +283,15 @@ module SeatLayer
       @client.get(path(season_key, "/renewal-offers/#{encode(offer_id)}/inspect"))
     end
 
+    # Renew after your own payment. +commit_action_id+ names the renewal, so the
+    # SDK sends it again after a lost answer: it is made once.
     def commit_season_renewal_offer(season_key, offer_id, commit_action_id:, order_ref:,
                                     booking_ref:, plan_activation_id:)
-      @client.post(path(season_key, "/renewal-offers/#{encode(offer_id)}/commit"),
-                   { "commitActionId" => commit_action_id, "orderRef" => order_ref,
-                     "bookingRef" => booking_ref, "planActivationId" => plan_activation_id })
+      result, = @client.post_safe_to_repeat(path(season_key, "/renewal-offers/#{encode(offer_id)}/commit"),
+                                            { "commitActionId" => commit_action_id, "orderRef" => order_ref,
+                                              "bookingRef" => booking_ref,
+                                              "planActivationId" => plan_activation_id })
+      result
     end
 
     # Decline a renewal offer and release its seats at once. +reason+ (1 to 200
@@ -468,6 +479,32 @@ module SeatLayer
       )
     end
 
+    # List the floor plan's standing areas and which of them the Season sells.
+    def list_season_standing_areas(season_key)
+      @client.get(path(season_key, "/standing-areas"))
+    end
+
+    # Choose the standing areas a Season sells. Each area hash takes "areaId" and an
+    # optional "maxPlaces", the most places the Season may sell there. An area left out
+    # stops selling for the Season; places already sold stay sold.
+    def replace_season_standing_areas(season_key, areas:, idempotency_key: nil)
+      @client.mutation_with_header_replay("PUT", path(season_key, "/standing-areas"),
+                                          { "areas" => areas }, idempotency_key: idempotency_key)
+    end
+
+    # List the floor plan's whole tables by category and which of them the Season sells.
+    def list_season_tables(season_key)
+      @client.get(path(season_key, "/tables"))
+    end
+
+    # Choose the categories whose whole tables a Season sells. An empty list keeps every
+    # whole table for single tickets.
+    def replace_season_tables(season_key, category_keys:, idempotency_key: nil)
+      @client.mutation_with_header_replay("PUT", path(season_key, "/tables"),
+                                          { "categoryKeys" => category_keys },
+                                          idempotency_key: idempotency_key)
+    end
+
     # List the prices of every package in the Season, each with its
     # "priceTypeKey" and "priceTypeLabel".
     def list_season_prices(season_key)
@@ -555,7 +592,7 @@ module SeatLayer
                    idempotency_key: idempotency_key, retry_policy: :header_replay)
     end
 
-    # Send a Season order's tickets again. Single-attempt: never retried automatically.
+    # Send a Season order's tickets again. Single-attempt.
     def resend_season_order_tickets(season_key, order_id, email: nil)
       @client.post(path(season_key, "/orders/#{encode(order_id)}/resend"),
                    compact({ "email" => email }))
@@ -588,7 +625,7 @@ module SeatLayer
                    compact({ "offerIds" => offer_ids, "batchId" => batch_id }))
     end
 
-    # Send one renewal offer again. Single-attempt: never retried automatically.
+    # Send one renewal offer again. Single-attempt.
     def resend_season_renewal_offer(season_key, offer_id)
       @client.post(path(season_key, "/renewal-offers/#{encode(offer_id)}/resend"))
     end

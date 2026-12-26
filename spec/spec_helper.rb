@@ -8,6 +8,8 @@ RSpec.configure do |config|
   config.disable_monkey_patching!
   config.order = :random
   Kernel.srand config.seed
+  # No example sits out the wait before a next try. See record_waits.
+  config.before { allow_any_instance_of(SeatLayer::HTTPClient).to receive(:sleep) }
 end
 
 # Replays a queue of responses and records every request, so the retry loop and
@@ -45,6 +47,13 @@ def build_client(responses, **options)
   transport = StubTransport.new(responses)
   client = SeatLayer::Client.new("sk_test_abc", transport: transport.to_proc, **options)
   [client, transport]
+end
+
+# Runs every wait at once and records how long each one would have been, in seconds.
+def record_waits(client)
+  waits = []
+  allow(client.instance_variable_get(:@http)).to receive(:sleep) { |seconds| waits << seconds }
+  waits
 end
 
 # One recorded request as [verb and path with query, decoded JSON body or nil,
