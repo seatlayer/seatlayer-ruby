@@ -58,10 +58,13 @@ module SeatLayer
       http.read_timeout = http.write_timeout = time_left(deadline)
       http.request(http_request) do |answer|
         head = answer
+        # Net::HTTP unpacks a compressed body, so only a plain one can be measured.
+        length = answer.content_length unless answer.key?("content-encoding")
         answer.read_body do |chunk|
           body << chunk
           http.read_timeout = time_left(deadline)
         end
+        raise EOFError, "the answer was cut half-way" if length && body.bytesize < length
       end
       give(http)
       answer(head, body)
@@ -99,7 +102,7 @@ module SeatLayer
       # Only this SDK's retry loop knows which mutations are safe to send twice.
       http.max_retries = 0
       # By default a body cut half-way passes as a whole one. Ruby 3.0 has no such
-      # switch; there the JSON parser finds out.
+      # switch; there +exchange+ measures the body.
       http.ignore_eof = false if http.respond_to?(:ignore_eof=)
       http.start
     rescue StandardError => e
