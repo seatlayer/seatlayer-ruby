@@ -287,14 +287,16 @@ module SeatLayer
     # Name the workspace and the chart by SeatLayer's ids, or by your own with
     # +workspace: { "externalRef" => ..., "name" => ... }+ and +chart:+: the first call
     # with a new id makes them. +locale+ sets the Designer's language, for example "de".
+    # +person: { "externalRef" => ... }+ says who the session is for, by your own id, never
+    # a name or an email address. Copilot shows only with it.
     # Explicit keywords keep each security and feature-policy boundary visible.
     # rubocop:disable-next Metrics/ParameterLists
     def create_designer_session(allowed_origin:, workspace_id: nil, chart_id: nil,
-                                workspace: nil, chart: nil, authority: nil, can_publish: nil, mode: nil,
-                                safe_mode_options: nil, features: nil, expires_in_seconds: nil,
-                                locale: nil)
+                                workspace: nil, chart: nil, person: nil, authority: nil,
+                                can_publish: nil, mode: nil, safe_mode_options: nil,
+                                features: nil, expires_in_seconds: nil, locale: nil)
       body = compact({ "workspaceId" => workspace_id, "workspace" => workspace,
-                       "chartId" => chart_id, "chart" => chart,
+                       "chartId" => chart_id, "chart" => chart, "person" => person,
                        "allowedOrigin" => allowed_origin, "authority" => authority,
                        "canPublish" => can_publish, "mode" => mode,
                        "safeModeOptions" => safe_mode_options, "features" => features,

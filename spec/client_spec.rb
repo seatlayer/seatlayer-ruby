@@ -776,12 +776,14 @@ RSpec.describe SeatLayer::Client do
       client.sessions.create_designer_session(
         allowed_origin: "https://app.example",
         workspace: { "externalRef" => "club_42", "name" => "City Rovers" },
-        chart: { "externalRef" => "main-ground" }
+        chart: { "externalRef" => "main-ground" },
+        person: { "externalRef" => "user_42" }
       )
       expect(JSON.parse(transport.calls[0].body)).to eq(
         "allowedOrigin" => "https://app.example",
         "workspace" => { "externalRef" => "club_42", "name" => "City Rovers" },
-        "chart" => { "externalRef" => "main-ground" }
+        "chart" => { "externalRef" => "main-ground" },
+        "person" => { "externalRef" => "user_42" }
       )
     end
 

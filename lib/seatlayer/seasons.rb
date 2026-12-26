@@ -6,7 +6,7 @@ module SeatLayer
   # Browser selection belongs in the distinct SeasonPicker. Give it only the
   # show-once scoped token returned by +create_season_buyer_access_session+.
   #
-  # One thin method per public Season operation (92 of them), so the class is
+  # One thin method per public Season operation (94 of them), so the class is
   # long by design rather than doing too much.
   # rubocop:disable-next Metrics/ClassLength
   class Seasons < Resource
@@ -490,6 +490,19 @@ module SeatLayer
     def replace_season_standing_areas(season_key, areas:, idempotency_key: nil)
       @client.mutation_with_header_replay("PUT", path(season_key, "/standing-areas"),
                                           { "areas" => areas }, idempotency_key: idempotency_key)
+    end
+
+    # List the floor plan's whole tables by category and which of them the Season sells.
+    def list_season_tables(season_key)
+      @client.get(path(season_key, "/tables"))
+    end
+
+    # Choose the categories whose whole tables a Season sells. An empty list keeps every
+    # whole table for single tickets.
+    def replace_season_tables(season_key, category_keys:, idempotency_key: nil)
+      @client.mutation_with_header_replay("PUT", path(season_key, "/tables"),
+                                          { "categoryKeys" => category_keys },
+                                          idempotency_key: idempotency_key)
     end
 
     # List the prices of every package in the Season, each with its
