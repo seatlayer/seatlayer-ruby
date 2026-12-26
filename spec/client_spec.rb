@@ -253,33 +253,25 @@ RSpec.describe SeatLayer::Client do
       end
     end
 
-    it "keeps booking single-attempt even when the caller supplies a key" do
-      client, transport = build_client([{
-                                         status: 429,
-                                         headers: { "Retry-After" => "0" }
-                                       }])
+    it "sends a failed booking again as it was, with the key the caller supplied" do
+      client, transport = build_client([{ status: 500 }, { status: 200, body: '{"booked":["A-1"]}' }])
 
-      expect do
-        client.inventory.book(
-          "ev_1", labels: ["A-1"], booking_ref: "order-42", idempotency_key: "request-42"
-        )
-      end.to raise_error(SeatLayer::RateLimitError)
+      client.inventory.book(
+        "ev_1", labels: ["A-1"], booking_ref: "order-42", idempotency_key: "request-42"
+      )
 
-      expect(transport.calls.length).to eq(1)
-      expect(transport.calls[0].headers["Idempotency-Key"]).to eq("request-42")
+      expect(transport.calls.map { |call| call.headers["Idempotency-Key"] }).to eq(%w[request-42 request-42])
+      expect(transport.calls[1].body).to eq(transport.calls[0].body)
     end
 
     it "fails closed for raw mutation retries" do
-      client, transport = build_client([{
-                                         status: 429,
-                                         headers: { "Retry-After" => "0" }
-                                       }])
+      client, transport = build_client([{ status: 503, body: '{"error":"unavailable"}' }])
 
       expect do
         client.request(
           "POST", "/v1/events", body: { "chartId" => "c_1" }, idempotency_key: "raw-42"
         )
-      end.to raise_error(SeatLayer::RateLimitError)
+      end.to raise_error(SeatLayer::APIError, /unavailable/)
 
       expect(transport.calls.length).to eq(1)
     end
@@ -492,7 +484,8 @@ RSpec.describe SeatLayer::Client do
 
       expected = { "labels" => ["A-1"], "channelIds" => ["chn_partner"],
                    "ignoreChannelRestrictions" => false, "reason" => "partner order" }
-      expect(JSON.parse(transport.calls[0].body)).to eq(expected)
+      expect(JSON.parse(transport.calls[0].body))
+        .to match(expected.merge("idempotencyKey" => a_kind_of(String)))
     end
 
     it "reads a booking by a normalised and encoded reference" do
@@ -523,8 +516,7 @@ RSpec.describe SeatLayer::Client do
       client, transport = build_client([
                                          { status: 200, body: '{"releases":[]}' },
                                          { status: 200, body: '{"releases":[]}' },
-                                         { status: 429, body: '{"error":"rate_limited"}',
-                                           headers: { "retry-after" => "0" } }
+                                         { status: 503, body: '{"error":"unavailable"}' }
                                        ])
       client.events.list_ticket_releases("ev/1")
       client.events.update_ticket_releases(
@@ -532,7 +524,7 @@ RSpec.describe SeatLayer::Client do
       )
 
       expect { client.events.close_ticket_release("ev/1", "rel/1") }
-        .to raise_error(SeatLayer::RateLimitError)
+        .to raise_error(SeatLayer::APIError, /unavailable/)
 
       expect(transport.calls).to have_attributes(length: 3)
       expect(transport.calls[0].http_method).to eq("GET")
@@ -587,15 +579,13 @@ RSpec.describe SeatLayer::Client do
       expect(transport.calls[2].headers).not_to have_key("Idempotency-Key")
 
       retry_client, retry_transport = build_client([
-                                                     { status: 429,
-                                                       body: '{"error":"rate_limited"}',
-                                                       headers: { "retry-after" => "0" } }
+                                                     { status: 503, body: '{"error":"unavailable"}' }
                                                    ])
       expect do
         retry_client.events.update_configuration_binding(
           "ev_1", expected_revision: 1, configuration: nil
         )
-      end.to raise_error(SeatLayer::RateLimitError)
+      end.to raise_error(SeatLayer::APIError, /unavailable/)
       expect(retry_transport.calls.length).to eq(1)
     end
 

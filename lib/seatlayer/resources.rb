@@ -377,7 +377,7 @@ module SeatLayer
     end
 
     # Assign a payment gateway connection to the event. Pass +nil+ to send an
-    # explicit JSON null. Single-attempt: never retried automatically.
+    # explicit JSON null. Single-attempt.
     def replace_event_payment_gateway(event_key, connection_id: UNSET, provider: UNSET)
       @client.put("/v1/events/#{encode(event_key)}/payment-gateway",
                   supplied({ "connectionId" => connection_id, "provider" => provider }))
@@ -412,7 +412,7 @@ module SeatLayer
     # <tt>{ "percentBp" => 500, "lowestMinor" => 150, "highestMinor" => 600, "types" => [...] }</tt>,
     # every part optional (500 is 5%). +booking_fee_minor+ is then the fixed part. Left
     # out, a saved rule stays while the number does not change; +nil+ goes back to a fixed
-    # amount. Single-attempt: never retried automatically.
+    # amount. Single-attempt.
     def replace_event_booking_fee(event_key, booking_fee_minor:, booking_fee_rule: UNSET)
       @client.put("/v1/events/#{encode(event_key)}/booking-fee",
                   { "bookingFeeMinor" => booking_fee_minor }
@@ -429,7 +429,7 @@ module SeatLayer
     # +min_tickets+ asks for a number of tickets in the order, and +once_per_customer+
     # lets each buyer use it once. Pass +nil+ for +starts_at+, +ends_at+, +max_uses+,
     # +ticket_types+ or +min_tickets+ to send an explicit JSON null.
-    # Single-attempt: never retried automatically.
+    # Single-attempt.
     # rubocop:disable-next Metrics/ParameterLists
     def create_event_discount_code(event_key, code:, kind:, percent: nil, amount_minor: nil,
                                    starts_at: UNSET, ends_at: UNSET, max_uses: UNSET, active: nil,
@@ -444,7 +444,7 @@ module SeatLayer
 
     # Change a discount code. Only the fields you pass are sent; pass +nil+ for
     # +starts_at+, +ends_at+, +max_uses+, +ticket_types+ or +min_tickets+ to send an
-    # explicit JSON null. Single-attempt: never retried automatically.
+    # explicit JSON null. Single-attempt.
     # rubocop:disable-next Metrics/ParameterLists
     def update_event_discount_code(event_key, code_id, code: nil, kind: nil, percent: nil,
                                    amount_minor: nil, starts_at: UNSET, ends_at: UNSET,

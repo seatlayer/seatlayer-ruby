@@ -80,9 +80,9 @@ RSpec.describe SeatLayer::Holders do
 
   it "retries a holder renewal checkout with one key, generated or the caller's, and declines once" do
     responses = [
-      { status: 429, headers: { "Retry-After" => "0" } }, { status: 201 },
-      { status: 429, headers: { "Retry-After" => "0" } }, { status: 201 },
-      { status: 429, headers: { "Retry-After" => "0" } }
+      { status: 503, body: '{"error":"unavailable"}' }, { status: 201 },
+      { status: 503, body: '{"error":"unavailable"}' }, { status: 201 },
+      { status: 503, body: '{"error":"unavailable"}' }
     ]
     client, transport = build_client(responses)
 
@@ -90,7 +90,7 @@ RSpec.describe SeatLayer::Holders do
     client.holders.create_holder_renewal_checkout("a/b", "offer_1", return_url: "https://tickets.example/r",
                                                                     idempotency_key: "renew-1")
     expect { client.holders.decline_holder_renewal_offer("a/b", "offer_1", reason: "Moving away") }
-      .to raise_error(SeatLayer::RateLimitError)
+      .to raise_error(SeatLayer::APIError, /unavailable/)
 
     checkout = ["POST /v1/holders/a%2Fb/renewal-offers/offer_1/checkout",
                 { "returnUrl" => "https://tickets.example/r" }, true]

@@ -287,8 +287,8 @@ RSpec.describe SeatLayer::Seasons do
   it "sends the decline reason, and retries a renewal checkout with one key but not the intent" do
     responses = [
       { status: 200 }, { status: 200 },
-      { status: 429, headers: { "Retry-After" => "0" } }, { status: 201, body: '{"orderId":"ord_1"}' },
-      { status: 429, headers: { "Retry-After" => "0" } }
+      { status: 503, body: '{"error":"unavailable"}' }, { status: 201, body: '{"orderId":"ord_1"}' },
+      { status: 503, body: '{"error":"unavailable"}' }
     ]
     client, transport = build_client(responses)
     seasons = client.seasons
@@ -298,7 +298,7 @@ RSpec.describe SeatLayer::Seasons do
     started = seasons.create_season_renewal_checkout("sea_1", "offer_1",
                                                      return_url: "https://tickets.example/r")
     expect { seasons.create_season_renewal_intent("sea_1", "offer_1") }
-      .to raise_error(SeatLayer::RateLimitError)
+      .to raise_error(SeatLayer::APIError, /unavailable/)
 
     expect(started).to eq({ "orderId" => "ord_1" })
     checkout = ["POST /v1/seasons/sea_1/renewal-offers/offer_1/checkout",

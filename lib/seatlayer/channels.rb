@@ -96,7 +96,7 @@ module SeatLayer
     end
 
     # The URL and capability in this response are revealed once. Persist them
-    # immediately; this mutation is deliberately never retried automatically.
+    # immediately; this mutation is deliberately sent once.
     # rubocop:disable-next Metrics/ParameterLists
     def create_access_link(event_key, channel_id, label: UNSET, expires_at: nil,
                            max_redemptions: nil, max_quantity: nil,

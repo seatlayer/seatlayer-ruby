@@ -555,7 +555,7 @@ module SeatLayer
                    idempotency_key: idempotency_key, retry_policy: :header_replay)
     end
 
-    # Send a Season order's tickets again. Single-attempt: never retried automatically.
+    # Send a Season order's tickets again. Single-attempt.
     def resend_season_order_tickets(season_key, order_id, email: nil)
       @client.post(path(season_key, "/orders/#{encode(order_id)}/resend"),
                    compact({ "email" => email }))
@@ -588,7 +588,7 @@ module SeatLayer
                    compact({ "offerIds" => offer_ids, "batchId" => batch_id }))
     end
 
-    # Send one renewal offer again. Single-attempt: never retried automatically.
+    # Send one renewal offer again. Single-attempt.
     def resend_season_renewal_offer(season_key, offer_id)
       @client.post(path(season_key, "/renewal-offers/#{encode(offer_id)}/resend"))
     end

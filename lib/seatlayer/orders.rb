@@ -69,7 +69,7 @@ module SeatLayer
                    idempotency_key: idempotency_key, retry_policy: :header_replay)
     end
 
-    # Send an event order's tickets again. Single-attempt: never retried automatically.
+    # Send an event order's tickets again. Single-attempt.
     def resend_event_order_tickets(event_key, order_id, email: nil)
       @client.post("/v1/events/#{encode(event_key)}/orders/#{encode(order_id)}/resend",
                    compact({ "email" => email }))

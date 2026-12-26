@@ -32,11 +32,17 @@ module SeatLayer
                 :seasons, :webhooks, :workspaces, :templates, :holders, :orders, :event_series,
                 :customers, :guests
 
+    # +max_retries+ is the most times one call is sent, the first included; 1 turns repeats
+    # off. +timeout+ is the limit of one try in seconds; the first try of a read gets at
+    # most 5. +total_timeout+ is the limit of the whole call, with every try and wait: 60
+    # seconds, or +timeout+ when that is longer. Only the wait a 429 asks for may go past
+    # that default; a limit you set is never passed.
     def initialize(secret_key, base_url: HTTPClient::DEFAULT_BASE_URL,
                    max_retries: HTTPClient::DEFAULT_MAX_RETRIES,
-                   timeout: HTTPClient::DEFAULT_TIMEOUT, transport: nil)
+                   timeout: HTTPClient::DEFAULT_TIMEOUT, transport: nil, total_timeout: nil)
       @http = HTTPClient.new(secret_key: secret_key, base_url: base_url,
-                             max_retries: max_retries, timeout: timeout, transport: transport)
+                             max_retries: max_retries, timeout: timeout, transport: transport,
+                             total_timeout: total_timeout)
 
       @charts = Charts.new(@http)
       @events = Events.new(@http)
@@ -70,8 +76,9 @@ module SeatLayer
       @http.get("/v1/me")
     end
 
-    # Escape hatch for surface this SDK does not wrap yet. Reads retain retries;
-    # raw mutations are single-attempt because their replay contract is unknown.
+    # Escape hatch for surface this SDK does not wrap yet. A read is sent again when it
+    # fails. A change is sent once, because the SDK cannot know that an unknown operation
+    # is safe to repeat.
     def request(method, path, query: nil, body: nil, raw_body: nil, content_type: nil,
                 idempotency_key: nil)
       @http.request(method, path, query: query, body: body, raw_body: raw_body,
