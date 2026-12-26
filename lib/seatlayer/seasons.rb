@@ -6,7 +6,7 @@ module SeatLayer
   # Browser selection belongs in the distinct SeasonPicker. Give it only the
   # show-once scoped token returned by +create_season_buyer_access_session+.
   #
-  # One thin method per public Season operation (94 of them), so the class is
+  # One thin method per public Season operation (104 of them), so the class is
   # long by design rather than doing too much.
   # rubocop:disable-next Metrics/ClassLength
   class Seasons < Resource
@@ -180,13 +180,16 @@ module SeatLayer
     # Reveal one show-once browser bearer. This call is deliberately single-attempt.
     # +plan_activation_id+ picks the package when more than one is published, and
     # +purpose+ "rehearsal" tries the sale before it opens. +buyer_email+ and +buyer_name+
-    # prefill SeatLayer checkout.
+    # prefill SeatLayer checkout. +channel_ids+ names the Season channels this buyer may take
+    # seats from, up to 20, each with +accessIntent+ "server". +include_public+ may be false
+    # only beside it.
     # rubocop:disable-next Metrics/ParameterLists
     def create_season_buyer_access_session(season_key, allowed_origin:, include_public:,
                                            expires_in_seconds: nil, max_quantity: UNSET,
                                            buyer_ref: UNSET, plan_activation_id: nil, purpose: nil,
-                                           buyer_email: UNSET, buyer_name: UNSET)
+                                           buyer_email: UNSET, buyer_name: UNSET, channel_ids: nil)
       body = compact({ "allowedOrigin" => allowed_origin, "includePublic" => include_public,
+                       "channelIds" => channel_ids,
                        "expiresInSeconds" => expires_in_seconds,
                        "planActivationId" => plan_activation_id, "purpose" => purpose })
       body.merge!(supplied({ "maxQuantity" => max_quantity, "buyerRef" => buyer_ref,
@@ -503,6 +506,75 @@ module SeatLayer
       @client.mutation_with_header_replay("PUT", path(season_key, "/tables"),
                                           { "categoryKeys" => category_keys },
                                           idempotency_key: idempotency_key)
+    end
+
+    # List the Season's sales channels, with what each keeps, sold and earned.
+    def list_season_channels(season_key)
+      @client.get(path(season_key, "/channels"))
+    end
+
+    # Create a Season sales channel: the same seats kept on every date. +access_intent+ says
+    # who sells its seats ("hosted_link", "internal", "server" or "none"), and at +release_at+
+    # (epoch milliseconds) its free seats go back to Public sale by themselves.
+    def create_season_channel(season_key, name:, access_intent: nil, release_at: nil, idempotency_key: nil)
+      @client.mutation_with_header_replay("POST", path(season_key, "/channels"),
+                                          compact({ "name" => name, "accessIntent" => access_intent,
+                                                    "releaseAt" => release_at }),
+                                          idempotency_key: idempotency_key)
+    end
+
+    # Change a Season channel. +release_at: nil+ keeps its seats until you give them back.
+    def update_season_channel(season_key, channel_id, name: nil, access_intent: nil, release_at: UNSET)
+      body = compact({ "name" => name, "accessIntent" => access_intent })
+      body.merge!(supplied({ "releaseAt" => release_at }))
+      @client.patch(path(season_key, "/channels/#{encode(channel_id)}"), body)
+    end
+
+    # List the seat labels of each channel. Seats on Public sale are not in it.
+    def list_season_channel_seats(season_key)
+      @client.get(path(season_key, "/channels/seats"))
+    end
+
+    # Give seats to a channel on every date, up to 5,000 a call, or back to Public sale with
+    # +channel_id: nil+. +refused+ in the answer names each seat that stayed where it was.
+    def update_season_channel_assignments(season_key, channel_id:, labels:)
+      @client.post(path(season_key, "/channels/assignments"),
+                   { "channelId" => channel_id, "labels" => labels })
+    end
+
+    # Give a channel's free seats back to Public sale on every date now. The channel stays.
+    def give_back_season_channel_seats(season_key, channel_id)
+      @client.post(path(season_key, "/channels/#{encode(channel_id)}/give-back"))
+    end
+
+    # End a channel: its private links stop at once and its free seats go back to Public sale.
+    def archive_season_channel(season_key, channel_id)
+      @client.post(path(season_key, "/channels/#{encode(channel_id)}/archive"))
+    end
+
+    # Create a private link that sells the channel's seats. The +url+ appears once: store it at
+    # once. This call is sent once.
+    # rubocop:disable-next Metrics/ParameterLists
+    def create_season_access_link(season_key, channel_id, label: nil, include_public: nil,
+                                  expires_at: nil, max_redemptions: nil, max_quantity: nil,
+                                  session_ttl_seconds: nil, reason: nil)
+      @client.post(path(season_key, "/channels/#{encode(channel_id)}/access-links"),
+                   compact({ "label" => label, "includePublic" => include_public,
+                             "expiresAt" => expires_at, "maxRedemptions" => max_redemptions,
+                             "maxQuantity" => max_quantity,
+                             "sessionTtlSeconds" => session_ttl_seconds, "reason" => reason }))
+    end
+
+    # List a channel's private links. Never the address itself.
+    def list_season_access_links(season_key, channel_id)
+      @client.get(path(season_key, "/channels/#{encode(channel_id)}/access-links"))
+    end
+
+    # Turn a private link off. +end_active_sessions+ also ends the visits of buyers who opened
+    # it before.
+    def revoke_season_access_link(season_key, channel_id, link_id, end_active_sessions: false)
+      @client.delete(path(season_key, "/channels/#{encode(channel_id)}/access-links/#{encode(link_id)}"),
+                     compact({ "endActiveSessions" => end_active_sessions ? "1" : nil }))
     end
 
     # List the prices of every package in the Season, each with its
