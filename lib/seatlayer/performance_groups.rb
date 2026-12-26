@@ -101,9 +101,10 @@ module SeatLayer
     # Confirm external payment for a committed hold. Keep both identifiers
     # stable, and poll +retrieve_booking+ if the response is +book_pending+.
     def book_hold(performance_group_key, operation_id, book_action_id:, booking_ref:)
-      result, = @client.post_safe_to_repeat(path(performance_group_key, "/holds/#{encode(operation_id)}/book"),
-                                            { "bookActionId" => book_action_id,
-                                              "bookingRef" => normalise_booking_ref(booking_ref) })
+      result, = @client.post_safe_to_repeat(
+        path(performance_group_key, "/holds/#{encode(operation_id)}/book"),
+        { "bookActionId" => book_action_id, "bookingRef" => normalise_booking_ref(booking_ref) }
+      )
       result
     end
 

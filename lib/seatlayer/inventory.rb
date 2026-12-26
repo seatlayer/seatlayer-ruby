@@ -284,15 +284,17 @@ module SeatLayer
     end
 
     # Mint a designer token so an organiser can edit a chart inside your own UI.
-    # Requires a chart id that already exists — create or copy one first. +locale+ sets
-    # the Designer's language, for example "de".
+    # Name the workspace and the chart by SeatLayer's ids, or by your own with
+    # +workspace: { "externalRef" => ..., "name" => ... }+ and +chart:+: the first call
+    # with a new id makes them. +locale+ sets the Designer's language, for example "de".
     # Explicit keywords keep each security and feature-policy boundary visible.
     # rubocop:disable-next Metrics/ParameterLists
-    def create_designer_session(workspace_id:, chart_id:, allowed_origin:,
-                                authority: nil, can_publish: nil, mode: nil,
+    def create_designer_session(allowed_origin:, workspace_id: nil, chart_id: nil,
+                                workspace: nil, chart: nil, authority: nil, can_publish: nil, mode: nil,
                                 safe_mode_options: nil, features: nil, expires_in_seconds: nil,
                                 locale: nil)
-      body = compact({ "workspaceId" => workspace_id, "chartId" => chart_id,
+      body = compact({ "workspaceId" => workspace_id, "workspace" => workspace,
+                       "chartId" => chart_id, "chart" => chart,
                        "allowedOrigin" => allowed_origin, "authority" => authority,
                        "canPublish" => can_publish, "mode" => mode,
                        "safeModeOptions" => safe_mode_options, "features" => features,

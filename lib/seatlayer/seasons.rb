@@ -6,7 +6,7 @@ module SeatLayer
   # Browser selection belongs in the distinct SeasonPicker. Give it only the
   # show-once scoped token returned by +create_season_buyer_access_session+.
   #
-  # One thin method per public Season operation (90 of them), so the class is
+  # One thin method per public Season operation (92 of them), so the class is
   # long by design rather than doing too much.
   # rubocop:disable-next Metrics/ClassLength
   class Seasons < Resource
@@ -222,10 +222,11 @@ module SeatLayer
     # sends it again after a lost answer.
     def cancel_season_booking(season_key, action_id, cancel_action_id:, booking_ref:,
                               plan_activation_id:, right_disposition:)
-      result, = @client.post_safe_to_repeat(path(season_key, "/bookings/#{encode(action_id)}/cancel"),
-                                            { "cancelActionId" => cancel_action_id, "bookingRef" => booking_ref,
-                                              "planActivationId" => plan_activation_id,
-                                              "rightDisposition" => right_disposition })
+      result, = @client.post_safe_to_repeat(
+        path(season_key, "/bookings/#{encode(action_id)}/cancel"),
+        { "cancelActionId" => cancel_action_id, "bookingRef" => booking_ref,
+          "planActivationId" => plan_activation_id, "rightDisposition" => right_disposition }
+      )
       result
     end
 
@@ -476,6 +477,19 @@ module SeatLayer
         "PUT", path(season_key, "/plans/#{encode(plan_key)}/prices"),
         compact({ "prices" => prices, "currency" => currency }), idempotency_key: idempotency_key
       )
+    end
+
+    # List the floor plan's standing areas and which of them the Season sells.
+    def list_season_standing_areas(season_key)
+      @client.get(path(season_key, "/standing-areas"))
+    end
+
+    # Choose the standing areas a Season sells. Each area hash takes "areaId" and an
+    # optional "maxPlaces", the most places the Season may sell there. An area left out
+    # stops selling for the Season; places already sold stay sold.
+    def replace_season_standing_areas(season_key, areas:, idempotency_key: nil)
+      @client.mutation_with_header_replay("PUT", path(season_key, "/standing-areas"),
+                                          { "areas" => areas }, idempotency_key: idempotency_key)
     end
 
     # List the prices of every package in the Season, each with its

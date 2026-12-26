@@ -771,6 +771,20 @@ RSpec.describe SeatLayer::Client do
       expect(transport.calls[2].url).to end_with("/buyer-access-sessions?limit=25")
     end
 
+    it "names the workspace and the chart of a designer session by your own ids" do
+      client, transport = build_client([{ status: 201, body: '{"session":{"id":"dsess_1"}}' }])
+      client.sessions.create_designer_session(
+        allowed_origin: "https://app.example",
+        workspace: { "externalRef" => "club_42", "name" => "City Rovers" },
+        chart: { "externalRef" => "main-ground" }
+      )
+      expect(JSON.parse(transport.calls[0].body)).to eq(
+        "allowedOrigin" => "https://app.example",
+        "workspace" => { "externalRef" => "club_42", "name" => "City Rovers" },
+        "chart" => { "externalRef" => "main-ground" }
+      )
+    end
+
     it "accepts the series, order, customer and season ticket webhook events" do
       added = %w[
         series.created series.dates_added order.paid order.refunded order.cancelled

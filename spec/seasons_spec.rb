@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 RSpec.describe SeatLayer::Seasons do
-  it "maps all 90 Season operations and their exact replay classes" do
-    client, transport = build_client(Array.new(90) { { status: 200 } })
+  it "maps all 92 Season operations and their exact replay classes" do
+    client, transport = build_client(Array.new(92) { { status: 200 } })
     seasons = client.seasons
     key = "sea/a"
 
@@ -130,6 +130,9 @@ RSpec.describe SeatLayer::Seasons do
     seasons.retrieve_season_block(key)
     seasons.release_season_block(key, expected_revision: 7, scope: { "all" => true },
                                       event_keys: ["ev/3"], at: "2026-12-01T10:00:00Z", reason: "Unsold")
+    seasons.list_season_standing_areas(key)
+    seasons.replace_season_standing_areas(key, areas: [{ "areaId" => "north", "maxPlaces" => 250 }],
+                                               idempotency_key: "areas-1")
 
     expected = [
       "GET /v1/seasons?workspaceId=ws+1&structureState=draft&limit=20&cursor=c%2F1",
@@ -191,7 +194,8 @@ RSpec.describe SeatLayer::Seasons do
       "POST /v1/seasons/sea%2Fa/renewal-offers/offer%2F1/checkout",
       "POST /v1/seasons/sea%2Fa/renewal-offers/release-lapsed",
       "POST /v1/seasons/sea%2Fa/block", "GET /v1/seasons/sea%2Fa/block",
-      "POST /v1/seasons/sea%2Fa/block/release"
+      "POST /v1/seasons/sea%2Fa/block/release",
+      "GET /v1/seasons/sea%2Fa/standing-areas", "PUT /v1/seasons/sea%2Fa/standing-areas"
     ]
     actual = transport.calls.map do |call|
       "#{call.http_method} #{call.url.delete_prefix("https://api.seatlayer.io")}"
@@ -226,12 +230,13 @@ RSpec.describe SeatLayer::Seasons do
         { "expectedRevision" => 7, "keepForSingleTickets" => { "labels" => ["A-6"] } },
         nil,
         { "expectedRevision" => 7, "scope" => { "all" => true }, "eventKeys" => ["ev/3"],
-          "at" => "2026-12-01T10:00:00Z", "reason" => "Unsold" }
+          "at" => "2026-12-01T10:00:00Z", "reason" => "Unsold" },
+        nil, { "areas" => [{ "areaId" => "north", "maxPlaces" => 250 }] }
       ]
     )
 
     replay_indexes = [2, 4, 5, 10, 18, 27, 29, 38, 48, 50, 51, 52, 53, 54, 55, 56, 58, 60, 61, 62,
-                      66, 67, 68, 80, 85, 86, 87, 89]
+                      66, 67, 68, 80, 85, 86, 87, 89, 91]
     transport.calls.each_with_index do |call, index|
       if replay_indexes.include?(index)
         expect(call.headers).to have_key("Idempotency-Key")
@@ -243,6 +248,7 @@ RSpec.describe SeatLayer::Seasons do
     expect(transport.calls[85].headers["Idempotency-Key"]).to eq("renew-1")
     expect(transport.calls[86].headers["Idempotency-Key"]).to eq("release-lapsed-1")
     expect(transport.calls[87].headers["Idempotency-Key"]).to eq("block-1")
+    expect(transport.calls[91].headers["Idempotency-Key"]).to eq("areas-1")
   end
 
   it "hands the season seats answers back: the 202s, a job of a new kind, and the 409 codes" do
