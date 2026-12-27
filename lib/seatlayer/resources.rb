@@ -7,6 +7,8 @@ module SeatLayer
   ].freeze
 
   # Shared plumbing for the resource namespaces.
+  #
+  # @api private
   class Resource
     UNSET = Object.new.freeze
 

@@ -14,6 +14,8 @@ module SeatLayer
   #                  hold's own key, the hold to release.
   # [:none]          It could happen twice, so it is sent again only when the API
   #                  certainly did not act on it.
+  #
+  # @api private
   class Retry
     # The wait before the second try, in seconds. It doubles with every further try.
     FIRST_WAIT = 0.5

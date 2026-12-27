@@ -47,6 +47,17 @@ gem install seatlayer
 Requires Ruby 3.0 or newer. **No runtime dependencies**: `net/http`, `json` and `openssl` from the
 standard library.
 
+### Versions
+
+From 1.0.0 on, a 1.x update can add calls, options and answer fields, but it never removes or
+renames one, so your code keeps working. An update may drop a Ruby version that its makers no longer
+support.
+
+**Coming from 0.x?** Write `gem "seatlayer", "~> 1.0"` in your Gemfile. A range such as `~> 0.13`
+does not reach it. The
+[changelog](https://github.com/seatlayer/seatlayer-ruby/blob/main/CHANGELOG.md) says what to check
+in your code.
+
 ## Quick start
 
 ```ruby
