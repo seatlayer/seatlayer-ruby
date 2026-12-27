@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 RSpec.describe SeatLayer::Seasons do
-  it "maps all 94 Season operations and their exact replay classes" do
-    client, transport = build_client(Array.new(94) { { status: 200 } })
+  it "maps all 104 Season operations and their exact replay classes" do
+    client, transport = build_client(Array.new(104) { { status: 200 } })
     seasons = client.seasons
     key = "sea/a"
 
@@ -135,6 +135,17 @@ RSpec.describe SeatLayer::Seasons do
                                                idempotency_key: "areas-1")
     seasons.list_season_tables(key)
     seasons.replace_season_tables(key, category_keys: ["club_tables"], idempotency_key: "tables-1")
+    seasons.list_season_channels(key)
+    seasons.create_season_channel(key, name: "Members", access_intent: "hosted_link",
+                                       release_at: 1_812_960_000_000, idempotency_key: "channel-1")
+    seasons.update_season_channel(key, "chn/1", release_at: nil)
+    seasons.list_season_channel_seats(key)
+    seasons.update_season_channel_assignments(key, channel_id: nil, labels: %w[F-1 F-2])
+    seasons.give_back_season_channel_seats(key, "chn/1")
+    seasons.archive_season_channel(key, "chn/1")
+    seasons.create_season_access_link(key, "chn/1", label: "Newsletter", max_quantity: 4)
+    seasons.list_season_access_links(key, "chn/1")
+    seasons.revoke_season_access_link(key, "chn/1", "lnk/1", end_active_sessions: true)
 
     expected = [
       "GET /v1/seasons?workspaceId=ws+1&structureState=draft&limit=20&cursor=c%2F1",
@@ -198,7 +209,15 @@ RSpec.describe SeatLayer::Seasons do
       "POST /v1/seasons/sea%2Fa/block", "GET /v1/seasons/sea%2Fa/block",
       "POST /v1/seasons/sea%2Fa/block/release",
       "GET /v1/seasons/sea%2Fa/standing-areas", "PUT /v1/seasons/sea%2Fa/standing-areas",
-      "GET /v1/seasons/sea%2Fa/tables", "PUT /v1/seasons/sea%2Fa/tables"
+      "GET /v1/seasons/sea%2Fa/tables", "PUT /v1/seasons/sea%2Fa/tables",
+      "GET /v1/seasons/sea%2Fa/channels", "POST /v1/seasons/sea%2Fa/channels",
+      "PATCH /v1/seasons/sea%2Fa/channels/chn%2F1", "GET /v1/seasons/sea%2Fa/channels/seats",
+      "POST /v1/seasons/sea%2Fa/channels/assignments",
+      "POST /v1/seasons/sea%2Fa/channels/chn%2F1/give-back",
+      "POST /v1/seasons/sea%2Fa/channels/chn%2F1/archive",
+      "POST /v1/seasons/sea%2Fa/channels/chn%2F1/access-links",
+      "GET /v1/seasons/sea%2Fa/channels/chn%2F1/access-links",
+      "DELETE /v1/seasons/sea%2Fa/channels/chn%2F1/access-links/lnk%2F1?endActiveSessions=1"
     ]
     actual = transport.calls.map do |call|
       "#{call.http_method} #{call.url.delete_prefix("https://api.seatlayer.io")}"
@@ -235,12 +254,15 @@ RSpec.describe SeatLayer::Seasons do
         { "expectedRevision" => 7, "scope" => { "all" => true }, "eventKeys" => ["ev/3"],
           "at" => "2026-12-01T10:00:00Z", "reason" => "Unsold" },
         nil, { "areas" => [{ "areaId" => "north", "maxPlaces" => 250 }] },
-        nil, { "categoryKeys" => ["club_tables"] }
+        nil, { "categoryKeys" => ["club_tables"] },
+        nil, { "name" => "Members", "accessIntent" => "hosted_link", "releaseAt" => 1_812_960_000_000 },
+        { "releaseAt" => nil }, nil, { "channelId" => nil, "labels" => %w[F-1 F-2] }, nil, nil,
+        { "label" => "Newsletter", "maxQuantity" => 4 }, nil, nil
       ]
     )
 
     replay_indexes = [2, 4, 5, 10, 18, 27, 29, 38, 48, 50, 51, 52, 53, 54, 55, 56, 58, 60, 61, 62,
-                      66, 67, 68, 80, 85, 86, 87, 89, 91, 93]
+                      66, 67, 68, 80, 85, 86, 87, 89, 91, 93, 95]
     transport.calls.each_with_index do |call, index|
       if replay_indexes.include?(index)
         expect(call.headers).to have_key("Idempotency-Key")
@@ -254,6 +276,7 @@ RSpec.describe SeatLayer::Seasons do
     expect(transport.calls[87].headers["Idempotency-Key"]).to eq("block-1")
     expect(transport.calls[91].headers["Idempotency-Key"]).to eq("areas-1")
     expect(transport.calls[93].headers["Idempotency-Key"]).to eq("tables-1")
+    expect(transport.calls[95].headers["Idempotency-Key"]).to eq("channel-1")
   end
 
   it "hands the season seats answers back: the 202s, a job of a new kind, and the 409 codes" do

@@ -258,7 +258,8 @@ RSpec.describe "Options added to existing calls" do
           plan_activation_id: "pa_1",
           purpose: "rehearsal",
           buyer_email: "sarah@example.com",
-          buyer_name: nil
+          buyer_name: nil,
+          channel_ids: ["chn_1"]
         )
       },
       "POST /v1/seasons/se_1/buyer-access-sessions",
@@ -268,7 +269,8 @@ RSpec.describe "Options added to existing calls" do
         "planActivationId" => "pa_1",
         "purpose" => "rehearsal",
         "buyerEmail" => "sarah@example.com",
-        "buyerName" => nil
+        "buyerName" => nil,
+        "channelIds" => ["chn_1"]
       },
       nil
     ],

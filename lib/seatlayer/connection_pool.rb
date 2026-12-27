@@ -7,6 +7,8 @@ module SeatLayer
   #
   # Opening a TLS connection costs a server that reads a few things per page more
   # time than the reads themselves, so one stays open for the next request.
+  #
+  # @api private
   class ConnectionPool
     # Firewalls and NATs drop idle connections silently, and a request on such a
     # connection would hang until its timeout. Net::HTTP reconnects after this long.

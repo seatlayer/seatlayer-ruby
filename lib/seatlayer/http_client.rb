@@ -14,6 +14,8 @@ module SeatLayer
   # A server SDK that drags in an HTTP stack becomes a supply-chain surface for
   # every customer who installs it, and can conflict with whatever the host
   # application already uses.
+  #
+  # @api private
   class HTTPClient
     DEFAULT_BASE_URL = "https://api.seatlayer.io"
     # The most times one call is sent, the first included.
